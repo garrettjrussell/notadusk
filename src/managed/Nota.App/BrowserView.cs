@@ -257,6 +257,7 @@ public sealed partial class BrowserView : UserControl
     public BrowserView()
     {
         MinWidth = 160; // stretches to fill its (resizable) grid column
+        PluginPreviewCache.Changed += OnPluginPreviewChanged;   // the browser lives as long as the app
 
         var template = BuildItemTemplate();
         _pages = new ListBox[TabCount];
@@ -522,6 +523,7 @@ public sealed partial class BrowserView : UserControl
         if (_vm is null) return;
         _vm.GroupBySource = settings.Current.BrowserGroupBySource;
         _vm.FavoritesFirst = settings.Current.BrowserFavoritesFirst;
+        ApplyHideSettings(_vm, settings);
         RefreshRows();
         RebuildCategoryChips();
     }
@@ -533,6 +535,7 @@ public sealed partial class BrowserView : UserControl
         {
             vm.GroupBySource = _settings.Current.BrowserGroupBySource;
             vm.FavoritesFirst = _settings.Current.BrowserFavoritesFirst;
+            ApplyHideSettings(vm, _settings);
         }
         // Tree tabs (Instruments / FX / MIDI / Files / Presets) bind straight to the VM's
         // flattened visible collections; the VM owns their filtering + expand/collapse.
@@ -982,7 +985,41 @@ public sealed partial class BrowserView : UserControl
                 ToolTip.SetTip(row, string.Join(" · ", parts));
             };
         }
+        // A plug-in with a picture of its window (PluginPreviewCache) shows it under its name.
+        if (item.IsPlugin && item.Depth == 0 && PluginPreviewsOn && PluginPreviewCache.Thumbnail(item.PluginId) is { } picture)
+            return WithPluginPreview(row, picture);
         return row;
+    }
+
+    private const double PluginPreviewMaxH = 150, PluginPreviewMaxW = 260;
+    private bool PluginPreviewsOn => _settings?.Current.BrowserPluginPreviews ?? true;
+
+    private static Control WithPluginPreview(Control row, Avalonia.Media.Imaging.Bitmap picture)
+    {
+        var frame = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(26, 2, 10, 8),
+            CornerRadius = NotaRadius.Field, ClipToBounds = true, IsHitTestVisible = false,
+            Child = new Image
+            {
+                Source = picture, Stretch = Stretch.Uniform,
+                MaxHeight = PluginPreviewMaxH, MaxWidth = PluginPreviewMaxW,
+            },
+        };
+        return new StackPanel { Children = { row, frame } };
+    }
+
+    // A new or updated plug-in picture: redraw the device lists (batched to one pass).
+    private bool _previewRefreshQueued;
+    private void OnPluginPreviewChanged(string _)
+    {
+        if (_previewRefreshQueued || !PluginPreviewsOn) return;
+        _previewRefreshQueued = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _previewRefreshQueued = false;
+            RefreshRows();
+        }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     // A browse row (spec 092): a listed folder / drive / file of the browse view.
@@ -1205,6 +1242,29 @@ public sealed partial class BrowserView : UserControl
             if (_settings is not null) { _settings.Current.BrowserFavoritesFirst = v; _settings.Save(); }
             RefreshCounts();
         }));
+        // Hiding devices (Instr / FX / MIDI tabs): all built-ins, and the ones hidden by hand.
+        flyout.Items.Add(new Separator());
+        flyout.Items.Add(CheckItem(Loc.T("browser.show_plug_in_previews"), PluginPreviewsOn, v =>
+        {
+            if (_settings is null) return;
+            _settings.Current.BrowserPluginPreviews = v;
+            _settings.Save();
+            RefreshRows();
+        }));
+        flyout.Items.Add(CheckItem(Loc.T("browser.show_built_in_devices"), _vm?.ShowBuiltins ?? true, v =>
+        {
+            if (_vm is not null) _vm.ShowBuiltins = v;
+            if (_settings is not null) { _settings.Current.BrowserShowBuiltins = v; _settings.Save(); }
+            RefreshCounts();
+        }));
+        int hiddenCount = _vm?.HiddenKeys.Count ?? 0;
+        var showHidden = CheckItem(Loc.F("browser.show_hidden_devices", hiddenCount), _vm?.ShowHidden ?? false, v =>
+        {
+            if (_vm is not null) _vm.ShowHidden = v;
+            RefreshCounts();
+        });
+        showHidden.IsEnabled = hiddenCount > 0 || (_vm?.ShowHidden ?? false);
+        flyout.Items.Add(showHidden);
         if (_active == FilesTab && _settings is not null)
         {
             // What happens when a sample lands on the arrangement.
@@ -1222,6 +1282,13 @@ public sealed partial class BrowserView : UserControl
 
     // A checkable row, drawn the same way the tag menu marks assignment (a leading ✓ or
     // its width in blanks) so the two menus read alike.
+    // The saved hide options: Show built-in devices and the devices hidden by hand.
+    private static void ApplyHideSettings(BrowserViewModel vm, ISettingsService settings)
+    {
+        vm.ShowBuiltins = settings.Current.BrowserShowBuiltins;
+        vm.SetHiddenDevices(settings.Current.BrowserHiddenDevices ?? []);
+    }
+
     private static MenuItem CheckItem(string label, bool on, Action<bool> set)
     {
         var mi = new MenuItem { Header = label, ToggleType = MenuItemToggleType.CheckBox, IsChecked = on };
@@ -1729,6 +1796,18 @@ public sealed partial class BrowserView : UserControl
             var favItem = new MenuItem { Header = fav ? Loc.T("browser.remove_from_favorites") : Loc.T("browser.add_to_favorites") };
             favItem.Click += (_, _) => _vm.ToggleFavorite(item);
             flyout.Items.Add(favItem);
+
+            // Hide from the browser (saved); a hidden one shows again under ⋮ ▸ Show hidden devices.
+            bool hidden = _vm.IsHidden(item);
+            var hideItem = new MenuItem { Header = hidden ? Loc.T("browser.unhide") : Loc.T("browser.hide_from_browser") };
+            hideItem.Click += (_, _) =>
+            {
+                if (!_vm.SetHidden(item, !hidden)) return;
+                if (_settings is not null) { _settings.Current.BrowserHiddenDevices = _vm.HiddenKeys.ToList(); _settings.Save(); }
+                if (_vm.HiddenKeys.Count == 0) _vm.ShowHidden = false;
+                RefreshCounts();
+            };
+            flyout.Items.Add(hideItem);
 
             var tagsMenu = new MenuItem { Header = Loc.T("browser.tags") };
             foreach (var t in _vm.Tags)

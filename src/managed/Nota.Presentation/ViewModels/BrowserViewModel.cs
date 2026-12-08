@@ -224,6 +224,55 @@ public sealed partial class BrowserViewModel : ObservableObject
         set { if (_favoritesFirst == value) return; _favoritesFirst = value; RebuildDeviceTabs(); }
     }
 
+    // Hiding devices from the device tabs (Instr / FX / MIDI): all of Nota's built-ins at
+    // once, and any device by hand (keyed like favorites, LibraryKey). Only the browser lists
+    // are narrowed: projects that use a hidden device still load and play it.
+    private bool _showBuiltins = true, _showHidden;
+    private readonly HashSet<string> _hiddenKeys = new(StringComparer.Ordinal);
+
+    /// <summary>Show Nota's built-in devices in the device tabs.</summary>
+    public bool ShowBuiltins
+    {
+        get => _showBuiltins;
+        set { if (_showBuiltins == value) return; _showBuiltins = value; RebuildDeviceTabs(); }
+    }
+
+    /// <summary>Show devices hidden by hand too (so they can be unhidden); not saved.</summary>
+    public bool ShowHidden
+    {
+        get => _showHidden;
+        set { if (_showHidden == value) return; _showHidden = value; RebuildDeviceTabs(); }
+    }
+
+    /// <summary>The devices hidden by hand, by LibraryKey.</summary>
+    public IReadOnlyCollection<string> HiddenKeys => _hiddenKeys;
+
+    /// <summary>Replaces the hidden set (from Settings) and refreshes the device tabs.</summary>
+    public void SetHiddenDevices(IEnumerable<string> keys)
+    {
+        _hiddenKeys.Clear();
+        foreach (var k in keys) if (!string.IsNullOrEmpty(k)) _hiddenKeys.Add(k);
+        RebuildDeviceTabs();
+    }
+
+    public bool IsHidden(BrowserItem it) => it.LibraryKey.Length > 0 && _hiddenKeys.Contains(it.LibraryKey);
+
+    /// <summary>Hides or unhides one device; returns true when the set changed.</summary>
+    public bool SetHidden(BrowserItem it, bool hidden)
+    {
+        if (it.LibraryKey.Length == 0) return false;
+        bool changed = hidden ? _hiddenKeys.Add(it.LibraryKey) : _hiddenKeys.Remove(it.LibraryKey);
+        if (changed) RebuildDeviceTabs();
+        return changed;
+    }
+
+    private bool PassesHideFilter(BrowserItem node)
+    {
+        if (_showHidden) return true;
+        if (!_showBuiltins && !node.IsPlugin) return false;
+        return !IsHidden(node);
+    }
+
     // The category chip picked on each device tab (0 Instruments, 1 Audio effects, 2 MIDI
     // effects), "" for none. Held while the app runs; a restart starts unfiltered.
     private readonly string[] _categoryFilter = { "", "", "" };
@@ -621,6 +670,7 @@ public sealed partial class BrowserViewModel : ObservableObject
         var devices = new List<BrowserItem>();
         foreach (var node in ordered)
         {
+            if (!PassesHideFilter(node)) continue;      // hidden built-ins / hidden by hand
             if (!PassesLibraryFilter(node)) continue;   // header favorite/tag chip
             if (!PassesCategoryFilter(tab, node)) continue;   // category chip
             if (q.Length == 0 || Matches(node, q) || AnyMatch(node.Children, q))

@@ -367,6 +367,7 @@ public partial class MainWindow : Window
             _midiRoutes?.Refresh();  // MIDI routes follow devices coming and going (specs/115), after the port set is applied
             _learn?.Tick();          // apply incoming MIDI mappings / capture a learn message
             SyncSceneTempo();        // a launched scene set tempo / signature
+            PluginPreviewCache.Poll(vm.Engine);   // new plug-in window pictures → the browser's previews
             EnsurePlayheadFrames();
             // Nothing of the window can be seen: keep servicing MIDI and scenes, skip the
             // meters, playheads and live knobs — they'd redraw ~30×/s for nobody (#55).

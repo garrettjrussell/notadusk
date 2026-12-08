@@ -213,6 +213,12 @@ public sealed class Settings
     public bool BrowserCategoryChips { get; set; } = true;
     /// <summary>Float favorited devices to the top of their section.</summary>
     public bool BrowserFavoritesFirst { get; set; } = true;
+    /// <summary>Show Nota's built-in devices in the browser's device tabs.</summary>
+    public bool BrowserShowBuiltins { get; set; } = true;
+    /// <summary>Show a picture of each plug-in's window under its row in the browser.</summary>
+    public bool BrowserPluginPreviews { get; set; } = true;
+    /// <summary>Devices hidden from the browser by hand (their library keys, as favorites use).</summary>
+    public List<string> BrowserHiddenDevices { get; set; } = [];
     /// <summary>The browser is folded down to its icon rail.</summary>
     public bool BrowserCollapsed { get; set; }
     /// <summary>Files tab player: selecting a sample auditions it.</summary>
