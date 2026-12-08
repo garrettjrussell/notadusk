@@ -57,7 +57,7 @@ public sealed partial class MixerView
 
         return new Border
         {
-            Width = CompactMetrics.Width, Background = Card, BorderBrush = BorderDef, BorderThickness = new Thickness(1),
+            Width = CompactMetrics.Width, Background = ArrangementView.TrackFill(entry.ColorIndex), BorderBrush = BorderDef, BorderThickness = new Thickness(1),
             CornerRadius = NotaRadius.Group, ClipToBounds = true, Child = col,
         };
     }

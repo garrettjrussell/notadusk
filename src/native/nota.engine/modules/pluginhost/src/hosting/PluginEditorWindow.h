@@ -38,8 +38,21 @@ class PluginEditorWindow : public juce::DocumentWindow {
     void closeButtonPressed() override {
         if (onHide) onHide();
         releaseHeldKeys();
-        setVisible(false);
+        hide();
     }
+
+    // Hides the window, handing activation back to Nota first on Windows (WinBridges.h).
+    void hide();
+    // Shows it again, re-owned by the Nota window in front now on Windows.
+    void reshow();
+
+#if defined(_WIN32)
+    // No taskbar button of its own: the window is owned by Nota's (WinBridges.h), and this keeps
+    // a recreated peer from asking for one again.
+    int getDesktopWindowStyleFlags() const override {
+        return juce::DocumentWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
+    }
+#endif
 
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;

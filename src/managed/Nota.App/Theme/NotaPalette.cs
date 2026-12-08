@@ -165,6 +165,29 @@ internal static class NotaPalette
         return to;
     }
 
+    /// <summary>A vivid fill in <paramref name="hue"/>'s hue for a whole track (header, Mixer
+    /// strip): saturation raised to at least <paramref name="minSaturation"/>, lightness as close
+    /// to <paramref name="targetLightness"/> as it can be while the primary text still reaches
+    /// <paramref name="minContrast"/> on it. So reds and blues stay bright, and yellow darkens
+    /// only as far as the ink needs.</summary>
+    public static Color VividFill(Color hue, double targetLightness, double minContrast, double minSaturation = 0.7)
+    {
+        // ToHsl / FromHsl (below) work in degrees and percent.
+        var (h, s, _) = ToHsl(hue);
+        s = Math.Max(s, minSaturation * 100);
+        var ink = TextPrimary.Color;
+        Color best = FromHsl(h, s, targetLightness * 100);
+        double bestGap = double.MaxValue;
+        for (int l = 10; l <= 90; l++)
+        {
+            var c = FromHsl(h, s, l);
+            if (Contrast(ink, c) < minContrast) continue;
+            double gap = Math.Abs(l - targetLightness * 100);
+            if (gap < bestGap) { bestGap = gap; best = c; }
+        }
+        return best;
+    }
+
     private static double Contrast(Color a, Color b)
     {
         double la = Luminance(a), lb = Luminance(b);

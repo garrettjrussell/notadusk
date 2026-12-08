@@ -235,8 +235,8 @@ public sealed partial class ArrangementView
     private void OnTrackZoomWheel(object? sender, PointerWheelEventArgs e)
     {
         var mods = e.KeyModifiers;
-        if (!IsPrimaryDown(mods) || (mods & (KeyModifiers.Alt | KeyModifiers.Shift)) != KeyModifiers.Alt
-            || !WheelInput.IsVertical(e)) return;
+        // ⌘ / Ctrl + wheel zooms track heights (Alt no longer needed; Shift is left alone).
+        if (!IsPrimaryDown(mods) || (mods & KeyModifiers.Shift) != 0 || !WheelInput.IsVertical(e)) return;
 
         e.Handled = true;
         if (_tracks.Count == 0 || _rowResizing) return;

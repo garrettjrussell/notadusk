@@ -94,6 +94,9 @@ set(NOTA_PLUGINHOST_SOURCES
     src/hosting/PluginInstrument.cpp
     src/hosting/PluginEffect.cpp
 )
+if(WIN32)
+    list(APPEND NOTA_PLUGINHOST_SOURCES src/hosting/PluginEditorWindow_win.cpp)
+endif()
 if(APPLE)
     list(APPEND NOTA_PLUGINHOST_SOURCES
         src/hosting/PluginHost_mac.mm

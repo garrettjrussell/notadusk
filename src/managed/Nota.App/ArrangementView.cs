@@ -1048,6 +1048,7 @@ public sealed partial class ArrangementView : UserControl
             if (_footerPans.TryGetValue(ti.Id, out var rp) && !rp.Dragging && Math.Abs(rp.Pan - ti.Pan) > 1e-3)
                 rp.Pan = ti.Pan;
         }
+        SyncInstrumentKeys();
         // Large headers' sends follow the mixer, the Sends card and automation (#138).
         foreach (var (tid, bus, sf) in _sendFaders)
         {
@@ -1379,7 +1380,8 @@ public sealed partial class ArrangementView : UserControl
     {
         var mods = e.KeyModifiers;
 
-        // ⌘/Ctrl + wheel → horizontal zoom toward the cursor (DAW-standard).
+        // ⌘/Ctrl + vertical wheel zooms track heights (OnTrackZoomWheel, tunnelled first), so this
+        // only sees a sideways ⌘/Ctrl swipe: horizontal zoom toward the cursor.
         if ((mods & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
         {
             double beatAtCursor = XToBeat(cursorX);
@@ -2377,6 +2379,7 @@ public sealed partial class ArrangementView : UserControl
         ComputeTraySlices();
         _headers.Children.Clear();
         _meters.Clear();
+        _instrumentKeys.Clear();
         _volFaders.Clear();
         _sendFaders.Clear();
         _panBars.Clear();
@@ -2581,6 +2584,8 @@ public sealed partial class ArrangementView : UserControl
                 t.Armed = v;
                 if (_engine is not null) TrackArming.Set(_engine, t.Id, v, mods);
             }));
+        // Instrument tracks: a keyboard key opens the instrument (ArrangementView.InstrumentKey).
+        if (t.IsInstrument && !t.IsReturn && !t.IsGroup) btnRow.Children.Add(InstrumentKey(t.Id));
 
         // Audio tracks: a monitor key after the arm hears the selected input live.
         bool isAudioTrack = !t.IsInstrument && !t.IsReturn && !t.IsGroup;
@@ -2891,8 +2896,8 @@ public sealed partial class ArrangementView : UserControl
     // group rows and card-surface tracks, the selected row's spine in the accent.
     private void PaintHeaderFill(Border card, TrackVM t, bool selected, Border spine, IBrush spineIdle)
     {
-        IBrush rest = ClassicHeaders ? Brush(t.IsGroup ? "Brush.SurfaceRaised" : "Brush.SurfaceCard") : Brush("Brush.Panel");
-        IBrush fill = selected ? SelHeaderBg : (t.Frozen || t.LiveRole != 0) ? FrozenHeaderBg : rest;
+        // The whole card in the track's colour (a frozen track keeps its frozen look).
+        IBrush fill = selected ? TrackFillSelected(t.ColorIndex) : (t.Frozen || t.LiveRole != 0) ? FrozenHeaderBg : TrackFill(t.ColorIndex);
         if (_trayLayers.TryGetValue(t.Id, out var layer) && layer.IsMember)
         {
             card.Background = Brush("Brush.Panel");
@@ -3313,7 +3318,7 @@ public sealed partial class ArrangementView : UserControl
 
     private Control TypeTag(string text) => new TextBlock
     {
-        Text = text, FontSize = NotaType.Caption, Foreground = Brush("Brush.TextTertiary"),
+        Text = text, FontSize = NotaType.Caption, Foreground = Brush("Brush.TextSecondary"),   // reads on the track's colour
         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 1, 0, 0),
     };
 
@@ -3914,6 +3919,26 @@ public sealed partial class ArrangementView : UserControl
         return b;
     }
     private static readonly Dictionary<int, SolidColorBrush> _clipBands = new(), _clipInks = new();
+
+    // A whole track painted in its colour: the header card and its Mixer strip, the way Studio
+    // One does it. At rest a dark tint (28 % of the colour over the panel), so the keys and text
+    // read as on the plain panel; the selected track in the vivid colour itself, as light as it
+    // can be while the text keeps 6:1 contrast (NotaPalette.VividFill).
+    internal static SolidColorBrush TrackFill(int idx)
+    {
+        if (_trackFills.TryGetValue(idx, out var b)) return b;
+        b = NotaPalette.Derived(() => Mix(NotaPalette.Panel.Color, NotaPalette.VividFill(TrackColorForIndex(idx), 0.5, 1), 0.28));
+        _trackFills[idx] = b;
+        return b;
+    }
+    internal static SolidColorBrush TrackFillSelected(int idx)
+    {
+        if (_trackFillsSelected.TryGetValue(idx, out var b)) return b;
+        b = NotaPalette.Derived(() => NotaPalette.VividFill(TrackColorForIndex(idx), 0.45, 6.0));
+        _trackFillsSelected[idx] = b;
+        return b;
+    }
+    private static readonly Dictionary<int, SolidColorBrush> _trackFills = new(), _trackFillsSelected = new();
 
     /// <summary>The theme-following brush for a palette index. A view that wants a track's
     /// colour takes this; wrapping <see cref="TrackColorForIndex"/> in a new brush freezes it

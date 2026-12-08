@@ -5,6 +5,7 @@
 
 #include "hosting/EditorSnapshot.h"
 #include "hosting/MacBridges.h"
+#include "hosting/WinBridges.h"
 #include "nota/core/EditorKeys.h"
 #include "nota/pluginhost/IHostedPluginInstance.h"
 
@@ -392,8 +393,14 @@ PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p)
           juce::Colours::black, juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton) {
     setUsingNativeTitleBar(true);
     setSize(400, 300);
+#if defined(_WIN32)
+    // Owned by Nota's main window instead: above Nota only, under its taskbar button (WinBridges.h).
+    // Done while still hidden, so the taskbar never gives the window a button of its own.
+    win::ownByAppWindow(getWindowHandle());
+#else
     // On X11 this recreates the desktop peer, so set it before embedding any native editor windows.
     setAlwaysOnTop(true);
+#endif
 
     bool editorResizable = true;
     if (auto* juceInst = static_cast<juce::AudioPluginInstance*>(p.nativeJuceInstance())) {
@@ -415,6 +422,21 @@ PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p)
     setVisible(true);
     toFront(true);
     installKeyMonitor();
+}
+
+void PluginEditorWindow::hide() {
+#if defined(_WIN32)
+    if (isVisible()) win::activateOwner(getWindowHandle());
+#endif
+    setVisible(false);
+}
+
+void PluginEditorWindow::reshow() {
+#if defined(_WIN32)
+    if (!isVisible()) win::ownByAppWindow(getWindowHandle());
+#endif
+    setVisible(true);
+    toFront(true);
 }
 
 PluginEditorWindow::~PluginEditorWindow() {
@@ -510,8 +532,7 @@ void EditorHost::open(IHostedPluginInstance& p) {
             applyOpenState(false);
         };
     } else {
-        window->setVisible(true);
-        window->toFront(true);
+        window->reshow();
     }
     applyOpenState(window != nullptr && window->isVisible());
 }
@@ -520,7 +541,7 @@ void EditorHost::close() {
     if (window != nullptr && window->isVisible()) {
         snapshot();
         applyOpenState(false);
-        window->setVisible(false);
+        window->hide();
     } else {
         applyOpenState(false);
     }

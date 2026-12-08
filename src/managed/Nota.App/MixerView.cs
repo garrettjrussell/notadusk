@@ -72,7 +72,9 @@ public sealed partial class MixerView : UserControl
     // Section heights per layout (specs/070): the height fitting is the same for both.
     private sealed record StripMetrics(double Width, double Header, double Io, double Sends, double Pan,
         double FaderMin, double FaderComfort, double FaderMax, double FaderPad, double Buttons);
-    private static readonly StripMetrics Regular = new(154, 24, 40, 42, 38, 72, 120, 190, 16, 28);
+    // A full strip's sends section also holds the Inserts list over the two send bars (MixerView.Inserts).
+    private const double SendsRowH = 42;
+    private static readonly StripMetrics Regular = new(154, 24, 40, SendsRowH + InsertsH, 38, 72, 120, 190, 16, 28);
     private static readonly StripMetrics CompactMetrics = new(72, 24, 22, 42, 22, 72, 120, 220, 8, 66);
     private StripMetrics M => _compact ? CompactMetrics : Regular;
     private double FaderMax => M.FaderMax;
@@ -463,7 +465,13 @@ public sealed partial class MixerView : UserControl
             for (int p = e.Parent, guard = 0; p >= 0 && guard < 32 && _stripById.TryGetValue(p, out var pe); p = pe.Parent, guard++)
                 if (_fold?.IsFolded(p) == true) target = pe;   // keeps climbing: the outermost wins
         }
-        foreach (var s in _strips) s.Outline.IsVisible = ReferenceEquals(s, target);
+        foreach (var s in _strips)
+        {
+            bool sel = ReferenceEquals(s, target);
+            s.Outline.IsVisible = sel;
+            // Studio One style: the selected strip in its track's vivid colour, the rest a dark tint.
+            s.Strip.Background = sel ? ArrangementView.TrackFillSelected(s.ColorIndex) : ArrangementView.TrackFill(s.ColorIndex);
+        }
         if (bringIntoView) target?.Strip.BringIntoView();
     }
 
@@ -481,7 +489,9 @@ public sealed partial class MixerView : UserControl
             if (!_engine.TryGetTrackInfo(i, out var ti)) continue;
             h.Add(ti.Id); h.Add(ti.GroupId); h.Add(ti.IsGroup);
             h.Add(_engine.GetTrackColorIndex(ti.Id));
+            if (!_compact) AddInsertsShape(ref h, ti.Id);
         }
+        if (!_compact) AddInsertsShape(ref h, _engine.MasterTrackId);
         return h.ToHashCode();
     }
 
@@ -610,7 +620,7 @@ public sealed partial class MixerView : UserControl
         col.Children.Add(ioRow);
 
         // A return has no sends; a blank of the same height keeps its fader level with the rest.
-        var sends = isReturn ? Blank(SendsH) : SendsRow(id, returns);
+        var sends = InsertsAndSends(id, isReturn ? Blank(SendsRowH) : SendsRow(id, returns));
         sends.IsVisible = SendsShown;
         _sendSections.Add(sends);
         col.Children.Add(sends);
@@ -623,7 +633,7 @@ public sealed partial class MixerView : UserControl
 
         return new Border
         {
-            Width = 154, Background = Card, BorderBrush = BorderDef, BorderThickness = new Thickness(1),
+            Width = 154, Background = ArrangementView.TrackFill(entry.ColorIndex), BorderBrush = BorderDef, BorderThickness = new Thickness(1),
             CornerRadius = NotaRadius.Group, ClipToBounds = true, Child = col,
         };
     }
@@ -653,7 +663,7 @@ public sealed partial class MixerView : UserControl
 
         // Master has no sends: a blank of their height lines its fader up with the strips. Its pan
         // (specs/099) sits after the master devices, before the fader, in the project pan law.
-        var sends = Blank(SendsH);
+        var sends = InsertsAndSends(_engine.MasterTrackId, Blank(SendsRowH));
         sends.IsVisible = SendsShown;
         _sendSections.Add(sends);
         col.Children.Add(sends);

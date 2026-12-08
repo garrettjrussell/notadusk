@@ -60,10 +60,10 @@ public sealed class MiniFader : Control, IInlineReadout
         _value = Math.Clamp(value, 0, max);
         Height = BarH;
         MinWidth = MinW;
-        Cursor = new Cursor(StandardCursorType.SizeNorthSouth);   // almanac: vertical drag for every value control
+        Cursor = new Cursor(StandardCursorType.SizeWestEast);   // a horizontal bar drags sideways
     }
 
-    private double _lastY;
+    private double _lastX;
     private Rect _textRect;
 
     // The written value is the read-out: a double-click on it types (ValueEntry), with a few
@@ -85,7 +85,7 @@ public sealed class MiniFader : Control, IInlineReadout
             return;
         }
         _drag = true;
-        _lastY = e.GetPosition(this).Y;
+        _lastX = e.GetPosition(this).X;
         e.Pointer.Capture(this);
         GestureBegin?.Invoke();
         e.Handled = true;
@@ -94,11 +94,13 @@ public sealed class MiniFader : Control, IInlineReadout
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         if (!_drag) return;
-        double y = e.GetPosition(this).Y, dy = _lastY - y;   // up = increase, ~140px full range
-        _lastY = y;
-        if (dy == 0) return;
+        // Right = increase; the bar's own width is the full range, so the line follows the pointer.
+        double x = e.GetPosition(this).X, dx = x - _lastX;
+        _lastX = x;
+        if (dx == 0) return;
         bool fine = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Meta)) != 0;
-        SetValue(_value + dy / (fine ? 1400.0 : 140.0) * _max);
+        double span = Math.Max(Bounds.Width, MinW);
+        SetValue(_value + dx / (fine ? span * 10 : span) * _max);
     }
 
     // Under the pointer (or in the hand) the control is live and takes the accent; at rest

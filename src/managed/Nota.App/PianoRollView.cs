@@ -677,9 +677,9 @@ public sealed partial class PianoRollView : UserControl
 
     internal void ZoomRowsAt(double factor, double viewportY) => SetRowHeightAt(RowH * factor, viewportY);
 
-    /// <summary>⌘⌥ (Ctrl+Alt) + wheel: the vertical-zoom wheel, checked before ⌘ + wheel.</summary>
+    /// <summary>⌘ / Ctrl + wheel: the vertical-zoom wheel (row height), with or without Alt.</summary>
     private static bool IsRowZoomWheel(KeyModifiers m)
-        => (m & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && (m & KeyModifiers.Alt) != 0;
+        => (m & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
 
     /// <summary>Fit to notes (⇧F): every note of the clip in view, one row of margin above
     /// and below, centred; an empty clip goes back to the default height around C5. Folded to a
@@ -3607,8 +3607,7 @@ public sealed partial class PianoRollView : UserControl
             _o.Changed?.Invoke();
         }
 
-        // ⌘⌥/Ctrl+Alt+wheel zooms rows around the pitch under the cursor; ⌘/Ctrl+wheel zooms
-        // time toward the cursor; Shift+wheel changes velocity over a note and scrolls
+        // ⌘/Ctrl+wheel zooms rows around the pitch under the cursor; Shift+wheel changes velocity over a note and scrolls
         // horizontally elsewhere; plain wheel is left to the body ScrollViewer for vertical
         // key navigation.
         protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -3617,11 +3616,6 @@ public sealed partial class PianoRollView : UserControl
             if (IsRowZoomWheel(mods))
             {
                 _o.ZoomRowsAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), e.GetPosition(_o._bodyScroll).Y);
-                e.Handled = true;
-            }
-            else if ((mods & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
-            {
-                _o.ZoomAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), XToBeat(e.GetPosition(this).X));
                 e.Handled = true;
             }
             else if ((mods & KeyModifiers.Shift) != 0)
