@@ -106,7 +106,20 @@ juce::Image capture(juce::DocumentWindow& w) {
     HDC full = ::CreateCompatibleDC(screen);
     HBITMAP fullBmp = ::CreateCompatibleBitmap(screen, cw, ch);
     HGDIOBJ oldFull = ::SelectObject(full, fullBmp);
-    if (::PrintWindow(hwnd, full, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) {
+    bool got = ::PrintWindow(hwnd, full, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != FALSE;
+    // Some editors draw through the GPU (OpenGL / Direct3D) and come out of PrintWindow black.
+    // Fallback: copy the window's client area as it is on screen, when Nota's window is in front.
+    auto blankAt = [&](HDC dc) {
+        COLORREF a = ::GetPixel(dc, bx + bw / 4, by + bh / 4), b = ::GetPixel(dc, bx + bw / 2, by + bh / 2),
+                 c = ::GetPixel(dc, bx + 3 * bw / 4, by + 3 * bh / 4);
+        return a == b && b == c;
+    };
+    if ((!got || blankAt(full)) && ::GetForegroundWindow() == hwnd) {
+        POINT origin{0, 0};
+        ::ClientToScreen(hwnd, &origin);
+        got = ::BitBlt(full, 0, 0, cw, ch, screen, origin.x, origin.y, SRCCOPY) != FALSE;
+    }
+    if (got) {
         const auto t = targetSize(bw, bh);
         BITMAPINFO bi{};
         bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);

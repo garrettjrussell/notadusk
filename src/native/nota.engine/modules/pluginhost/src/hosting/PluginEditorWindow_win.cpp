@@ -67,4 +67,9 @@ void activateOwner(void* hwnd) {
     SetForegroundWindow(owner);
 }
 
+bool isShowing(void* hwnd) {
+    auto* self = static_cast<HWND>(hwnd);
+    return self != nullptr && IsWindow(self) && IsWindowVisible(self) && !IsIconic(self);
+}
+
 } // namespace nota::pluginhost::detail::win

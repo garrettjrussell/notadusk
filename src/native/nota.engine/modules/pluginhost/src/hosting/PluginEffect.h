@@ -111,7 +111,10 @@ class PluginEffect final : public dsp::Device, private IHostedPluginListener {
     struct DryFrame {
         float left{}, right{}, mix{};
     };
-    std::array<DryFrame, HostedProcessBuffer::framesPerCall> dryDelay_{};
+    // The dry signal, delayed by the plug-in's whole latency (its own plus the fixed-block one)
+    // so a partial mix lines up with the wet signal instead of combing.
+    static constexpr size_t kDryHeadroom = 8192;
+    std::vector<DryFrame> dryDelay_;
     size_t dryPosition_ = 0;
     void mixDelayedDry(float* left, float* right, int stride, const float* wetLeft, const float* wetRight, int frames);
     std::unique_ptr<IHostedPluginInstance> plugin_;

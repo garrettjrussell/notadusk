@@ -647,6 +647,15 @@ float nota_device_sidechain_mix(const NotaEngine* e, int32_t track_id, int32_t d
              : 1.0f;
 }
 
+void nota_device_set_plugin_mix(NotaEngine* e, int32_t track_id, int32_t device_index, float mix) {
+    if (e) nota::c_abi::trackHandle(nota::c_abi::eng(e), track_id).devices().device(device_index).setPluginMix(mix);
+}
+
+float nota_device_plugin_mix(const NotaEngine* e, int32_t track_id, int32_t device_index) {
+    return e ? nota::c_abi::trackHandle(nota::c_abi::ceng(e), track_id).devices().device(device_index).pluginMix()
+             : 1.0f;
+}
+
 void nota_device_set_sidechain_tap_pre(NotaEngine* e, int32_t track_id, int32_t device_index, int32_t pre) {
     if (e)
         nota::c_abi::trackHandle(nota::c_abi::eng(e), track_id).devices().device(device_index).setSidechainTapPre(pre);

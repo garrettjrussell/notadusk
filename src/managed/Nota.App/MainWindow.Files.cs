@@ -202,7 +202,7 @@ public partial class MainWindow
         _controllers?.Overrides?.LoadProject(null, _controllers.TrackIdAt);   // …nor rebinds (Story 7)
         Timeline.ResetTrackView();  // …at the default track sizes
         _patternRows.Reset();       // …with no Pattern rows remembered
-        Nota.Infrastructure.ProjectTemplate.ApplyDefault(Engine);   // instrument, audio, Reverb + Delay returns
+        Nota.Infrastructure.ProjectTemplate.ApplyDefault(Engine);   // instrument, audio, Reverb + Delay + Chorus returns
         RefreshAfterLoad();
         UpdateWindowTitle();
         MarkProjectClean();

@@ -42,10 +42,30 @@ internal static class PluginPreviewCache
 
     public static bool Has(string pluginId) => pluginId.Length > 0 && Thumbnail(pluginId) is not null;
 
-    /// <summary>The plug-in's window picture, decoded to <see cref="ThumbWidth"/>; null if none yet.</summary>
+    // A second key per picture: the plug-in's name, so one installed in two formats (VST2 and
+    // VST3) shares its picture whichever one the browser lists. Plug-in ids are JUCE's
+    // "<format>-<name>-<file hash>-<uid>"; anything else has no name key.
+    private static string NameKey(string pluginId)
+    {
+        int first = pluginId.IndexOf('-');
+        int last = pluginId.LastIndexOf('-');
+        int second = last > 0 ? pluginId.LastIndexOf('-', last - 1) : -1;
+        if (first <= 0 || second <= first) return "";
+        return "name:" + pluginId[(first + 1)..second].Trim().ToLowerInvariant();
+    }
+
+    /// <summary>The plug-in's window picture, decoded to <see cref="ThumbWidth"/>; null if none yet
+    /// (by its own id, else by its name).</summary>
     public static Bitmap? Thumbnail(string pluginId)
     {
         if (pluginId.Length == 0) return null;
+        if (ThumbnailFor(pluginId) is { } own) return own;
+        string byName = NameKey(pluginId);
+        return byName.Length > 0 ? ThumbnailFor(byName) : null;
+    }
+
+    private static Bitmap? ThumbnailFor(string pluginId)
+    {
         if (_thumbs.TryGetValue(pluginId, out var b)) return b;
         b = null;
         try
@@ -65,9 +85,45 @@ internal static class PluginPreviewCache
     private static void Save(string pluginId, byte[] jpeg)
     {
         if (pluginId.Length == 0 || jpeg.Length == 0) return;
-        try { File.WriteAllBytes(FileFor(pluginId), jpeg); }
+        string byName = NameKey(pluginId);
+        try
+        {
+            File.WriteAllBytes(FileFor(pluginId), jpeg);
+            if (byName.Length > 0) File.WriteAllBytes(FileFor(byName), jpeg);
+        }
         catch { return; }
         _thumbs.Remove(pluginId);   // decode the new picture on next use
+        if (byName.Length > 0) _thumbs.Remove(byName);
+        Changed?.Invoke(pluginId);
+    }
+
+    /// <summary>Uses an image (PNG from PluginPreviewCapture) as the plug-in's picture, for an
+    /// editor the automatic capture can't see. False if the bytes aren't a readable image.</summary>
+    public static bool SetFromBytes(string pluginId, byte[] image)
+    {
+        if (pluginId.Length == 0 || image.Length == 0) return false;
+        try
+        {
+            using (var probe = new MemoryStream(image)) using (new Bitmap(probe)) { }   // must decode
+            Save(pluginId, image);   // stored as-is: the decoder reads the format from the content
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Forgets the plug-in's picture (the next capture makes a new one).</summary>
+    public static void Remove(string pluginId)
+    {
+        if (pluginId.Length == 0) return;
+        string byName = NameKey(pluginId);
+        try
+        {
+            File.Delete(FileFor(pluginId));
+            if (byName.Length > 0) File.Delete(FileFor(byName));
+        }
+        catch { return; }
+        _thumbs.Remove(pluginId);
+        if (byName.Length > 0) _thumbs.Remove(byName);
         Changed?.Invoke(pluginId);
     }
 

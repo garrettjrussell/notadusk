@@ -199,10 +199,28 @@ public partial class MainWindow
 
     // A plug-in the user just added opens its window (#250). One without an editor, or whose
     // window fails, just stays closed: the card's Open editor reports the failure if asked.
+    // Plug-ins load in the background, so a fresh one usually isn't ready yet: wait for it
+    // (up to 20 s, checking five times a second) and open the window once it has loaded.
     private void OpenAddedPluginWindow(int trackId, int deviceIndex)
     {
-        try { Engine.OpenPluginEditor(trackId, deviceIndex); }
-        catch { /* no editor: nothing to open */ }
+        long giveUpAt = Environment.TickCount64 + 20_000;
+        bool TryOpen()
+        {
+            try
+            {
+                if (Engine.PluginEditorIsOpen(trackId, deviceIndex)) return true;   // opened already
+                var state = Engine.DevicePluginLoadState(trackId, deviceIndex);
+                if (state == PluginLoadState.Failed) return true;                     // nothing to open
+                if (state != PluginLoadState.Loaded) return Environment.TickCount64 > giveUpAt;
+                Engine.OpenPluginEditor(trackId, deviceIndex);
+                return true;
+            }
+            catch { return true; }   // the track or device is gone, or it has no editor
+        }
+        if (TryOpen()) return;
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (_, _) => { if (TryOpen()) timer.Stop(); };
+        timer.Start();
     }
 
     private bool TrackIsAudio(int trackId) => Insertion.TrackIsAudio(trackId);

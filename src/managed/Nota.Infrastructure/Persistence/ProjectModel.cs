@@ -634,6 +634,8 @@ public sealed class DeviceDto
     public float SidechainMix { get; set; } = 1.0f;
     /// <summary>Sidechain source tap: true = pre-FX pre-fader (Phase D, format v16).</summary>
     public bool SidechainTapPre { get; set; }
+    /// <summary>Nota's own dry/wet for a hosted plug-in effect, 0..1; null = fully wet (notadusk).</summary>
+    public float? PluginMix { get; set; }
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
 }

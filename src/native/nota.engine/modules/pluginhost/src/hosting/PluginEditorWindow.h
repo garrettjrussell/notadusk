@@ -32,7 +32,9 @@ class PluginEditorWindow : public juce::DocumentWindow {
     std::function<void(int32_t)> onNoteOff;
     std::function<void()> onHide;
 
-    explicit PluginEditorWindow(IHostedPluginInstance& p);
+    // With setMix, a Mix knob (Nota's own dry/wet for the plug-in) sits in the title bar.
+    explicit PluginEditorWindow(
+        IHostedPluginInstance& p, std::function<float()> getMix = {}, std::function<void(float)> setMix = {});
     ~PluginEditorWindow() override;
 
     void closeButtonPressed() override {
@@ -54,6 +56,7 @@ class PluginEditorWindow : public juce::DocumentWindow {
     }
 #endif
 
+    void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
 
@@ -69,6 +72,8 @@ class PluginEditorWindow : public juce::DocumentWindow {
 
     std::map<int, int32_t> held_;
     std::shared_ptr<void> keyMonitor_;
+    std::unique_ptr<juce::LookAndFeel_V4> titleLook_; // the drawn title bar of an effect's window
+    std::unique_ptr<juce::Component> mixKnob_;        // its Mix knob (nullptr for instruments)
 };
 
 struct EditorHost {
@@ -79,16 +84,23 @@ struct EditorHost {
     std::function<void(int32_t)> onNoteOff;
     std::function<void(std::vector<uint8_t>)> onPreview;
     std::function<void(bool)> onOpenChanged;
+    // Effects only: the host dry/wet the window's Mix strip reads and sets (0..1).
+    std::function<float()> getMix;
+    std::function<void(float)> setMix;
 
     void open(IHostedPluginInstance& p);
     void close();
-    bool isOpen() const noexcept { return open_.load(std::memory_order_acquire); }
+    // Open and on screen: a minimised editor (its own minimise button) counts as closed, so the
+    // track's instrument key doesn't stay lit for a window nobody can see.
+    bool isOpen() const noexcept;
     void setSimulatedOpenForTest(bool open) { applyOpenState(open); }
 
   private:
     void applyOpenState(bool nowOpen);
     void snapshot();
     std::atomic<bool> open_{false};
+    std::atomic<void*> hwnd_{nullptr}; // the editor window's native handle, for isOpen from any thread
+    std::shared_ptr<int> life_ = std::make_shared<int>(0); // expires with the host: guards delayed snapshots
 };
 
 } // namespace nota::pluginhost::detail

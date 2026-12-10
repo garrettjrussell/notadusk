@@ -81,9 +81,11 @@ class ScanLog {
     std::ofstream stream_;
 };
 
+// Probes are separate processes that mostly wait on disk and plug-in start-up, so more of
+// them than half the cores pays off: all but two hardware threads, between 2 and 10.
 size_t probeThreads(size_t jobs) {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
-    return std::min<size_t>(jobs, static_cast<size_t>(std::clamp(hw / 2, 1u, 4u)));
+    return std::min<size_t>(jobs, static_cast<size_t>(std::clamp(hw > 2 ? hw - 2 : 1u, 2u, 10u)));
 }
 
 struct ProbeJob {
@@ -167,6 +169,7 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
     if ((flags & kScanRetryFailedFlag) != 0) catalog_->clearFailed();
 
     catalog_->removeMissingByBackends();
+    catalog_->removeCaseDuplicates();
 
     const auto backends = registry_->orderedBackends();
     std::vector<ProbeJob> probes;
@@ -248,12 +251,22 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
     for (auto& t : pool) t.join();
 
     if (!retries.empty() && !stopRequested_.load(std::memory_order_acquire)) {
-        log.line("retrying " + std::to_string(retries.size()) + " one at a time");
+        // The slow ones get the long timeout, a few at a time: a single very slow plug-in
+        // (minutes) no longer holds up every other retry behind it.
+        const size_t retryThreads = std::min<size_t>(retries.size(), 3);
+        log.line("retrying " + std::to_string(retries.size()) + " with " + std::to_string(retryThreads) + " workers");
         total_.fetch_add(static_cast<int32_t>(retries.size()), std::memory_order_relaxed);
-        for (const auto& probe : retries) {
-            if (stopRequested_.load(std::memory_order_acquire)) break;
-            (void)probeOne(probe, true);
-        }
+        std::atomic<size_t> nextRetry{0};
+        auto retryWork = [&]() {
+            for (size_t i = 0; (i = nextRetry.fetch_add(1, std::memory_order_relaxed)) < retries.size();) {
+                if (stopRequested_.load(std::memory_order_acquire)) break;
+                (void)probeOne(retries[i], true);
+            }
+        };
+        std::vector<std::thread> retryPool;
+        for (size_t t = 1; t < retryThreads; ++t) retryPool.emplace_back(retryWork);
+        retryWork();
+        for (auto& t : retryPool) t.join();
     }
 
     catalog_->save();

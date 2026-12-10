@@ -2905,6 +2905,29 @@ public sealed partial class ArrangementView : UserControl
         }
         else card.Background = fill;
         if (ClassicHeaders) spine.Background = selected ? NotaPalette.Accent : spineIdle;
+        ShowSelectionRing(card, selected);
+    }
+
+    // The selected track's header gets a bright outline over its colour, so which track is
+    // selected reads at a glance whatever the track colours are.
+    private const string SelectionRingTag = "selection-ring";
+    private static void ShowSelectionRing(Border card, bool selected)
+    {
+        if (card.Child is not Panel panel) return;
+        Border? ring = null;
+        foreach (var c in panel.Children)
+            if (c is Border b && Equals(b.Tag, SelectionRingTag)) { ring = b; break; }
+        if (ring is null)
+        {
+            if (!selected) return;
+            ring = new Border
+            {
+                Tag = SelectionRingTag, IsHitTestVisible = false,
+                BorderThickness = new Thickness(2), BorderBrush = NotaPalette.TextPrimary,
+            };
+            panel.Children.Add(ring);
+        }
+        ring.IsVisible = selected;
     }
 
     // Select / reorder / context-menu gestures shared by a full track card and a slim group bar.
@@ -3927,7 +3950,7 @@ public sealed partial class ArrangementView : UserControl
     internal static SolidColorBrush TrackFill(int idx)
     {
         if (_trackFills.TryGetValue(idx, out var b)) return b;
-        b = NotaPalette.Derived(() => Mix(NotaPalette.Panel.Color, NotaPalette.VividFill(TrackColorForIndex(idx), 0.5, 1), 0.28));
+        b = NotaPalette.Derived(() => Mix(NotaPalette.Panel.Color, NotaPalette.VividFill(TrackColorForIndex(idx), 0.5, 1), 0.22));
         _trackFills[idx] = b;
         return b;
     }

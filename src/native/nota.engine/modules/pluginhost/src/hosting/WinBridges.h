@@ -16,4 +16,8 @@ void ownByAppWindow(void* hwnd);
 // activate another app when an active owned window hides, which sends Nota behind it.
 void activateOwner(void* hwnd);
 
+// True while the window is on screen: it exists, is shown and isn't minimised (alone, or with
+// its owner). Safe from any thread.
+bool isShowing(void* hwnd);
+
 } // namespace nota::pluginhost::detail::win

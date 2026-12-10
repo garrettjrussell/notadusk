@@ -446,6 +446,9 @@ public sealed partial class PianoRollView : UserControl
     {
         AddHandler(PointerPressedEvent, (_, e) => _navigationPointer = e.Pointer,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // ⌘ / Ctrl + vertical wheel zooms the rows wherever the pointer is in the editor (ruler,
+        // clip strip, velocity / controller lanes, automation overlay), like the arrangement.
+        AddHandler(PointerWheelChangedEvent, OnRowZoomWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // Clip the horizontally-scrolling lanes to their own column so notes / beat marks
         // scrolled past the left edge don't bleed over the fixed keyboard + label gutter.
         _ruler = new RulerLane(this) { ClipToBounds = true };
@@ -676,6 +679,16 @@ public sealed partial class PianoRollView : UserControl
     private double FilledRowHeight => RowH - Math.Min(1, RowH / 3);
 
     internal void ZoomRowsAt(double factor, double viewportY) => SetRowHeightAt(RowH * factor, viewportY);
+
+    private void OnRowZoomWheel(object? sender, PointerWheelEventArgs e)
+    {
+        var mods = e.KeyModifiers;
+        if (!IsRowZoomWheel(mods) || (mods & KeyModifiers.Shift) != 0 || !WheelInput.IsVertical(e)) return;
+        e.Handled = true;
+        // Outside the note area (ruler, lanes below) anchor on the nearest visible edge.
+        double y = Math.Clamp(e.GetPosition(_bodyScroll).Y, 0, Math.Max(0, _bodyScroll.Viewport.Height));
+        ZoomRowsAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), y);
+    }
 
     /// <summary>⌘ / Ctrl + wheel: the vertical-zoom wheel (row height), with or without Alt.</summary>
     private static bool IsRowZoomWheel(KeyModifiers m)
@@ -1927,7 +1940,8 @@ public sealed partial class PianoRollView : UserControl
         }).ToList();
 
     /// <summary>The ⌘/Ctrl-wheel zoom and Shift/horizontal-wheel scroll of the note grid, for an
-    /// overlay that sits on top of it.</summary>
+    /// overlay that sits on top of it. A vertical ⌘/Ctrl wheel never reaches here: OnRowZoomWheel
+    /// takes it first to zoom rows, leaving a sideways ⌘/Ctrl swipe to zoom time.</summary>
     internal void RouteWheel(PointerWheelEventArgs e, double x)
     {
         var mods = e.KeyModifiers;

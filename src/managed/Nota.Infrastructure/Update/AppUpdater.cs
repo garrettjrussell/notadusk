@@ -27,8 +27,10 @@ namespace Nota.Infrastructure;
 
 public sealed partial class AppUpdater : IAppUpdater
 {
-    public const string ReleasesPage = "https://github.com/nota-daw/nota/releases";
-    private const string LatestApi = "https://api.github.com/repos/nota-daw/nota/releases/latest";
+    // notadusk: updates come from this fork's own releases, never upstream Nota's. With no
+    // release published here, a check simply finds nothing new.
+    public const string ReleasesPage = "https://github.com/garrettjrussell/notadusk/releases";
+    private const string LatestApi = "https://api.github.com/repos/garrettjrussell/notadusk/releases/latest";
 
     /// <summary>How the prepared build gets installed.</summary>
     public enum InstallKind { MacBundle, WindowsInstaller, AppImage }

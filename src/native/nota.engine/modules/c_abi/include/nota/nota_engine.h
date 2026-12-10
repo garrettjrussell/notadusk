@@ -2758,6 +2758,9 @@ NOTA_API void nota_device_set_sidechain_gain(NotaEngine* engine, int32_t track_i
 NOTA_API float nota_device_sidechain_gain(const NotaEngine* engine, int32_t track_id, int32_t device_index);
 NOTA_API void nota_device_set_sidechain_mix(NotaEngine* engine, int32_t track_id, int32_t device_index, float mix);
 NOTA_API float nota_device_sidechain_mix(const NotaEngine* engine, int32_t track_id, int32_t device_index);
+/* Host dry/wet of a hosted plug-in effect (0 = dry, 1 = wet; default 1). Other devices ignore it. */
+NOTA_API void nota_device_set_plugin_mix(NotaEngine* engine, int32_t track_id, int32_t device_index, float mix);
+NOTA_API float nota_device_plugin_mix(const NotaEngine* engine, int32_t track_id, int32_t device_index);
 NOTA_API void nota_device_set_sidechain_tap_pre(
     NotaEngine* engine, int32_t track_id, int32_t device_index, int32_t pre);
 NOTA_API int32_t nota_device_sidechain_tap_pre(const NotaEngine* engine, int32_t track_id, int32_t device_index);

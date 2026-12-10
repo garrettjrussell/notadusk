@@ -453,6 +453,18 @@ void Engine::Device::setSidechainMix(float mix) {
     if (resolve(p, idx) && family_ == engine::DeviceFamily::AudioEffect)
         p->runtime.devices().setDeviceSidechainMix(trackId_, idx, mix);
 }
+void Engine::Device::setPluginMix(float mix) {
+    std::shared_ptr<Engine::Impl> p;
+    int32_t idx = -1;
+    if (resolve(p, idx) && family_ == engine::DeviceFamily::AudioEffect)
+        p->runtime.devices().setDevicePluginMix(trackId_, idx, mix);
+}
+float Engine::Device::pluginMix() const {
+    std::shared_ptr<Engine::Impl> p;
+    int32_t idx = -1;
+    if (!resolve(p, idx) || family_ != engine::DeviceFamily::AudioEffect) return 1.0f;
+    return p->runtime.devices().devicePluginMix(trackId_, idx);
+}
 float Engine::Device::sidechainMix() const {
     std::shared_ptr<Engine::Impl> p;
     int32_t idx = -1;

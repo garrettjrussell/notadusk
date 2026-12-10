@@ -52,6 +52,9 @@ class NOTA_PLUGINSCANNER_API PluginCatalogImpl final : public dsp::IPluginCatalo
     std::vector<std::string> defaultScanPathsFor(const char* format) const;
     void addDescriptor(const dsp::PluginDescriptor& desc);
     void removeMissingByBackends();
+    // Windows paths ignore case: drops scan folders and plug-in entries that repeat one
+    // already listed in another spelling (C:\Program Files\VstPlugins vs ...\Vstplugins).
+    void removeCaseDuplicates();
     std::vector<std::string> unknownCandidates(
         const std::string& formatId, const std::vector<std::string>& discovered) const;
 

@@ -221,6 +221,11 @@ class NOTA_DSP_API Device {
     bool bypassed() const noexcept { return bypassed_.load(std::memory_order_relaxed); }
     void setBypassed(bool b) noexcept { bypassed_.store(b, std::memory_order_relaxed); }
 
+    // Host-side dry/wet for a hosted plug-in effect (0 = dry, 1 = wet). Devices that have no
+    // host mix stage ignore it.
+    float pluginMix() const noexcept { return pluginMix_.load(std::memory_order_relaxed); }
+    void setPluginMix(float m) noexcept { pluginMix_.store(std::clamp(m, 0.0f, 1.0f), std::memory_order_relaxed); }
+
     bool folded() const noexcept { return folded_; }
     void setFolded(bool f) noexcept { folded_ = f; }
 
@@ -247,6 +252,7 @@ class NOTA_DSP_API Device {
     std::atomic<PluginSleepMode> sleepMode_{PluginSleepMode::Auto};
     std::atomic<bool> countedNeverSleep_{false};
     std::atomic<bool> bypassed_{false};
+    std::atomic<float> pluginMix_{1.0f};
     bool folded_ = false;
     int32_t presetTag_ = 0;
     EditorPreview preview_;

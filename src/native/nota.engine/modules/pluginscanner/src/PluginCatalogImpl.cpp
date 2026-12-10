@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <sstream>
 #include <string>
@@ -110,6 +111,16 @@ void writeLinesFile(const std::filesystem::path& filePath, const std::vector<std
 
 bool containsString(const std::vector<std::string>& vec, const std::string& val) {
     return std::find(vec.begin(), vec.end(), val) != vec.end();
+}
+
+// The form a file path is compared in: on Windows, where paths ignore case, lower-cased
+// with one kind of slash and no trailing one; elsewhere as is.
+std::string pathKey(std::string s) {
+#if defined(_WIN32)
+    for (auto& c : s) c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (s.size() > 3 && s.back() == '\\') s.pop_back();
+#endif
+    return s;
 }
 
 } // namespace
@@ -399,6 +410,35 @@ void PluginCatalogImpl::addDescriptor(const dsp::PluginDescriptor& desc) {
     entries_.push_back(std::move(normalized));
 }
 
+void PluginCatalogImpl::removeCaseDuplicates() {
+#if defined(_WIN32)
+    const auto key = [](const std::string& s) { return pathKey(s); };
+    std::vector<std::string> changed;
+    {
+        std::unique_lock<std::shared_mutex> lock(mutex_);
+        for (auto& [format, state] : scanStates_) {
+            std::set<std::string> seen;
+            const auto before = state.scanPaths.size();
+            state.scanPaths.erase(std::remove_if(state.scanPaths.begin(), state.scanPaths.end(),
+                                      [&](const std::string& p) {
+                                          auto k = key(p);
+                                          return !seen.insert(std::move(k)).second;
+                                      }),
+                state.scanPaths.end());
+            if (state.scanPaths.size() != before) changed.push_back(format);
+        }
+        std::set<std::string> seen;
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                           [&](const dsp::PluginDescriptor& d) {
+                               auto k = d.formatName + "|" + key(d.fileOrIdentifier) + "|" + d.name;
+                               return !seen.insert(std::move(k)).second;
+                           }),
+            entries_.end());
+    }
+    for (const auto& format : changed) saveScanPathsFor(format);
+#endif
+}
+
 void PluginCatalogImpl::removeMissingByBackends() {
     std::unique_lock<std::shared_mutex> lock(mutex_);
     for (auto it = entries_.begin(); it != entries_.end();) {
@@ -441,15 +481,14 @@ std::vector<std::string> PluginCatalogImpl::unknownCandidates(
     const auto backend = registry_->find(formatId);
     std::shared_lock<std::shared_mutex> lock(mutex_);
     std::vector<std::string> out;
+    // Known files, compared the way the OS does (a path in another case is the same file).
+    std::set<std::string> known;
+    for (const auto& entry : entries_)
+        if (entry.formatName == formatId) known.insert(pathKey(entry.fileOrIdentifier));
+    std::set<std::string> queued;
     for (const auto& candidate : discovered) {
-        bool known = false;
-        for (const auto& entry : entries_) {
-            if (entry.formatName == formatId && entry.fileOrIdentifier == candidate) {
-                known = true;
-                break;
-            }
-        }
-        if (known) continue;
+        const auto k = pathKey(candidate);
+        if (known.count(k) != 0 || !queued.insert(k).second) continue; // known, or listed twice
 
         if (const auto f = failed_.find(candidate); f != failed_.end()) {
             const int64_t stamp = backend ? backend->candidateTimestampMs(candidate) : filesystemStampMs(candidate);

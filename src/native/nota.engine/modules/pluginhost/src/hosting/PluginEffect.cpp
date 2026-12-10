@@ -32,6 +32,11 @@ PluginEffect::PluginEffect(std::unique_ptr<IHostedPluginInstance> p, double sr, 
     editor_.onPreview = [this](
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
+    editor_.getMix = [this] { return pluginMix(); };
+    editor_.setMix = [this](float m) {
+        setPluginMix(m);
+        gate_.wake();
+    };
     sr_ = sr;
     requestedBlock_ = maxBlock;
     maxBlock_ = std::min(maxBlock, kPluginMaxBlock);
@@ -44,6 +49,11 @@ PluginEffect::PluginEffect(const dsp::PluginDescriptor& desc, double sr, int32_t
     editor_.onPreview = [this](
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
+    editor_.getMix = [this] { return pluginMix(); };
+    editor_.setMix = [this](float m) {
+        setPluginMix(m);
+        gate_.wake();
+    };
     name_ = desc.name;
     sr_ = sr;
     requestedBlock_ = maxBlock;
@@ -98,7 +108,9 @@ void PluginEffect::setSampleRate(double sr, int32_t maxBlock) {
     if (!plugin_) return;
 
     plugin_->configureBuses(true);
-    dryDelay_.fill({});
+    dryDelay_.assign(
+        HostedProcessBuffer::framesPerCall + static_cast<size_t>(std::max(0, plugin_->latencySamples())) + kDryHeadroom,
+        DryFrame{});
     dryPosition_ = 0;
     processBuffer_.prepare(plugin_->paramCount());
     plugin_->prepare(sr, HostedProcessBuffer::framesPerCall);
@@ -209,10 +221,23 @@ void PluginEffect::invokePluginBlock(int32_t frames, const float* scBuf, int32_t
 
 void PluginEffect::mixDelayedDry(
     float* left, float* right, int stride, const float* wetLeft, const float* wetRight, int frames) {
-    const float mix = renderedSidechainMix();
+    const float mix = std::clamp(renderedSidechainMix() * pluginMix(), 0.0f, 1.0f);
+    const size_t cap = dryDelay_.size();
+    if (cap == 0) {
+        for (int i = 0; i < frames; ++i) {
+            left[i * stride] = wetLeft[i];
+            right[i * stride] = wetRight[i];
+        }
+        return;
+    }
+    // Latency can change after prepare (a plug-in switching modes): follow it up to the headroom.
+    const size_t delay = std::min(static_cast<size_t>(HostedProcessBuffer::framesPerCall) +
+                                      static_cast<size_t>(std::max(0, plugin_->latencySamples())),
+        cap - 1);
     for (int i = 0; i < frames; ++i) {
-        const auto dry = std::exchange(dryDelay_[dryPosition_], DryFrame{left[i * stride], right[i * stride], mix});
-        dryPosition_ = (dryPosition_ + 1) % dryDelay_.size();
+        dryDelay_[dryPosition_] = DryFrame{left[i * stride], right[i * stride], mix};
+        const auto dry = dryDelay_[(dryPosition_ + cap - delay) % cap];
+        dryPosition_ = (dryPosition_ + 1) % cap;
         left[i * stride] = dry.left * (1.0f - dry.mix) + wetLeft[i] * dry.mix;
         right[i * stride] = dry.right * (1.0f - dry.mix) + wetRight[i] * dry.mix;
     }
@@ -349,6 +374,7 @@ std::shared_ptr<dsp::Device> PluginEffect::clone() const {
     c->setSleepMode(sleepMode());
     c->setSidechainGainDb(sidechainGainDb());
     c->setSidechainMix(sidechainMix());
+    c->setPluginMix(pluginMix());
     c->setSidechainSourceTrackId(sidechainSourceTrackId());
     return c;
 }

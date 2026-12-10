@@ -100,6 +100,14 @@ float DeviceOps::deviceSidechainMix(int32_t trackId, int32_t deviceIndex) const 
     auto* d = deviceAt(trackId, deviceIndex);
     return d ? rt_.sidechainSettings(*rt_.authoring_, *d).mix : 1.0f;
 }
+// A plug-in effect's host dry/wet: a plain value on the device, read by the render as is.
+void DeviceOps::setDevicePluginMix(int32_t trackId, int32_t deviceIndex, float mix) {
+    if (auto* d = deviceAt(trackId, deviceIndex)) d->setPluginMix(mix);
+}
+float DeviceOps::devicePluginMix(int32_t trackId, int32_t deviceIndex) const {
+    auto* d = deviceAt(trackId, deviceIndex);
+    return d ? d->pluginMix() : 1.0f;
+}
 void DeviceOps::setDeviceSidechainTapPre(int32_t trackId, int32_t deviceIndex, int32_t pre) {
     if (auto* d = deviceAt(trackId, deviceIndex)) {
         auto key = rt_.sidechainSettings(*rt_.authoring_, *d);

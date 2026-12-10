@@ -986,19 +986,19 @@ public sealed partial class BrowserView : UserControl
             };
         }
         // A plug-in with a picture of its window (PluginPreviewCache) shows it under its name.
-        if (item.IsPlugin && item.Depth == 0 && PluginPreviewsOn && PluginPreviewCache.Thumbnail(item.PluginId) is { } picture)
-            return WithPluginPreview(row, picture);
+        if (item.IsPlugin && PluginPreviewsOn && PluginPreviewCache.Thumbnail(item.PluginId) is { } picture)
+            return WithPluginPreview(row, picture, item.Depth);
         return row;
     }
 
     private const double PluginPreviewMaxH = 150, PluginPreviewMaxW = 260;
     private bool PluginPreviewsOn => _settings?.Current.BrowserPluginPreviews ?? true;
 
-    private static Control WithPluginPreview(Control row, Avalonia.Media.Imaging.Bitmap picture)
+    private static Control WithPluginPreview(Control row, Avalonia.Media.Imaging.Bitmap picture, int depth)
     {
         var frame = new Border
         {
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(26, 2, 10, 8),
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(26 + 14 * depth, 2, 10, 8),   // indented with its row
             CornerRadius = NotaRadius.Field, ClipToBounds = true, IsHitTestVisible = false,
             Child = new Image
             {
@@ -1007,6 +1007,21 @@ public sealed partial class BrowserView : UserControl
             },
         };
         return new StackPanel { Children = { row, frame } };
+    }
+
+    // Right-click ▸ Capture preview image: opens the plug-in's window (it must be on a track)
+    // and takes its picture as it is on screen (PluginPreviewCapture).
+    private async System.Threading.Tasks.Task CapturePreviewImageAsync(BrowserItem item)
+    {
+        if (App.Services?.GetService(typeof(IAudioEngine)) is not IAudioEngine engine) return;
+        var result = await PluginPreviewCapture.CaptureAsync(engine, item.PluginId, item.Name);
+        Say(result switch
+        {
+            PluginPreviewCapture.Result.Ok => Loc.F("browser.preview_captured", item.Name),
+            PluginPreviewCapture.Result.NotOnATrack => Loc.F("browser.preview_needs_a_track", item.Name),
+            PluginPreviewCapture.Result.Unsupported => Loc.T("browser.preview_capture_windows_only"),
+            _ => Loc.F("browser.preview_capture_failed", item.Name),
+        });
     }
 
     // A new or updated plug-in picture: redraw the device lists (batched to one pass).
@@ -1808,6 +1823,20 @@ public sealed partial class BrowserView : UserControl
                 RefreshCounts();
             };
             flyout.Items.Add(hideItem);
+
+            // A plug-in's preview picture by hand: for an editor the automatic capture can't see.
+            if (item.IsPlugin && item.PluginId.Length > 0)
+            {
+                var capture = new MenuItem { Header = Loc.T("browser.capture_preview_image") };
+                capture.Click += async (_, _) => await CapturePreviewImageAsync(item);
+                flyout.Items.Add(capture);
+                if (PluginPreviewCache.Has(item.PluginId))
+                {
+                    var removePicture = new MenuItem { Header = Loc.T("browser.remove_preview_image") };
+                    removePicture.Click += (_, _) => PluginPreviewCache.Remove(item.PluginId);
+                    flyout.Items.Add(removePicture);
+                }
+            }
 
             var tagsMenu = new MenuItem { Header = Loc.T("browser.tags") };
             foreach (var t in _vm.Tags)

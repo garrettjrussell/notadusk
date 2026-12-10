@@ -386,12 +386,171 @@ class JuceWrapperContent final : public juce::Component {
     std::unique_ptr<juce::GenericAudioProcessorEditor> genericEditor_;
 };
 
+/// Nota's own dry/wet for a hosted effect, as a small Mix knob in the window's title bar, so
+/// every plug-in gets one whether it has a mix control or not. Follows the device card's knob.
+/// The drawn title bar of an effect's window in Nota's colours: a clear Mix knob, and minimise /
+/// close buttons that read at any display scale (JUCE's stock ones are faint and small there).
+class NotaTitleLook final : public juce::LookAndFeel_V4 {
+  public:
+    NotaTitleLook()
+        : juce::LookAndFeel_V4(ColourScheme(juce::Colour(0xFF1E1F22), juce::Colour(0xFF26282C),
+              juce::Colour(0xFF26282C), juce::Colour(0xFF141517), juce::Colour(0xFFE8E9EB), juce::Colour(0xFFFF9F1C),
+              juce::Colour(0xFF000000), juce::Colour(0xFFFF9F1C), juce::Colour(0xFFE8E9EB))) {}
+
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float startAngle, float endAngle,
+        juce::Slider&) override {
+        const auto bounds = juce::Rectangle<float>(
+            static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h))
+                                .reduced(1.5f);
+        const float radius = std::min(bounds.getWidth(), bounds.getHeight()) * 0.5f;
+        const auto c = bounds.getCentre();
+        const float arcW = std::max(2.0f, radius * 0.2f);
+        const float arcR = radius - arcW * 0.5f;
+        const float angle = startAngle + pos * (endAngle - startAngle);
+
+        // The track, then the value in orange from the start.
+        juce::Path track;
+        track.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+        g.setColour(juce::Colour(0xFF44474D));
+        g.strokePath(track, juce::PathStrokeType(arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (pos > 0.001f) {
+            juce::Path value;
+            value.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, startAngle, angle, true);
+            g.setColour(juce::Colour(0xFFFF9F1C));
+            g.strokePath(
+                value, juce::PathStrokeType(arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        // The cap and its pointer.
+        const float capR = arcR - arcW * 1.1f;
+        g.setColour(juce::Colour(0xFF3A3D42));
+        g.fillEllipse(c.x - capR, c.y - capR, capR * 2.0f, capR * 2.0f);
+        g.setColour(juce::Colour(0xFF55585E));
+        g.drawEllipse(c.x - capR, c.y - capR, capR * 2.0f, capR * 2.0f, 1.0f);
+        const auto tip = c.getPointOnCircumference(capR * 0.9f, angle);
+        const auto base = c.getPointOnCircumference(capR * 0.25f, angle);
+        g.setColour(juce::Colour(0xFFE8E9EB));
+        g.drawLine(base.x, base.y, tip.x, tip.y, std::max(1.6f, radius * 0.13f));
+    }
+
+    juce::Button* createDocumentWindowButton(int buttonType) override {
+        if (buttonType == juce::DocumentWindow::closeButton) return new TitleButton(true);
+        if (buttonType == juce::DocumentWindow::minimiseButton) return new TitleButton(false);
+        return juce::LookAndFeel_V4::createDocumentWindowButton(buttonType);
+    }
+
+  private:
+    class TitleButton final : public juce::Button {
+      public:
+        explicit TitleButton(bool close) : juce::Button(close ? "close" : "minimise"), close_(close) {}
+
+        void paintButton(juce::Graphics& g, bool over, bool down) override {
+            const auto r = getLocalBounds().toFloat();
+            if (over || down) {
+                g.setColour(close_ ? juce::Colour(down ? 0xFF9E2216 : 0xFFC42B1C)
+                                   : juce::Colour(down ? 0xFF33363B : 0xFF3A3D42));
+                g.fillRect(r);
+            }
+            g.setColour(over && close_ ? juce::Colours::white : juce::Colour(0xFFC0C4C9));
+            const float s = std::min(r.getWidth(), r.getHeight()) * 0.28f;
+            const auto c = r.getCentre();
+            if (close_) {
+                g.drawLine(c.x - s, c.y - s, c.x + s, c.y + s, 1.6f);
+                g.drawLine(c.x - s, c.y + s, c.x + s, c.y - s, 1.6f);
+            } else {
+                g.drawLine(c.x - s, c.y, c.x + s, c.y, 1.6f);
+            }
+        }
+
+      private:
+        bool close_;
+    };
+};
+
+class TitleMixKnob final : public juce::Component, private juce::Timer {
+  public:
+    static constexpr int kWidth = 104;
+
+    TitleMixKnob(std::function<float()> get, std::function<void(float)> set)
+        : get_(std::move(get)), set_(std::move(set)) {
+        const auto ink = juce::Colour(0xFFC0C4C9);
+        label_.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+        label_.setColour(juce::Label::textColourId, ink);
+        label_.setJustificationType(juce::Justification::centredRight);
+        label_.setInterceptsMouseClicks(false, false);
+
+        knob_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        knob_.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        knob_.setRange(0.0, 100.0, 1.0);
+        knob_.setDoubleClickReturnValue(true, 100.0);
+        knob_.setMouseDragSensitivity(160);
+        knob_.setWantsKeyboardFocus(false);
+        knob_.setTextValueSuffix(" %");
+        knob_.setTooltip("Dry/wet for this plug-in. Double-click for 100 %.");
+        knob_.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFFFF9F1C));
+        knob_.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF1A1B1E));
+        knob_.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFE8E9EB));
+        knob_.setValue(currentPercent(), juce::dontSendNotification);
+        knob_.onValueChange = [this] {
+            if (set_) set_(static_cast<float>(knob_.getValue() / 100.0));
+            showValue();
+        };
+        showValue();
+
+        addAndMakeVisible(label_);
+        addAndMakeVisible(knob_);
+        startTimerHz(8);
+    }
+
+    ~TitleMixKnob() override { stopTimer(); }
+
+    void resized() override {
+        auto area = getLocalBounds();
+        const int side = std::max(18, area.getHeight());
+        knob_.setBounds(area.removeFromRight(side).withSizeKeepingCentre(side, side));
+        label_.setBounds(area.withTrimmedRight(2));
+    }
+
+  private:
+    double currentPercent() const { return get_ ? std::clamp(static_cast<double>(get_()), 0.0, 1.0) * 100.0 : 100.0; }
+
+    void showValue() {
+        label_.setText("Mix " + juce::String(juce::roundToInt(knob_.getValue())) + " %", juce::dontSendNotification);
+    }
+
+    // Picks up changes from the device card or a loaded project while the window is open.
+    void timerCallback() override {
+        if (knob_.isMouseButtonDown()) return;
+        const double v = currentPercent();
+        if (std::abs(v - knob_.getValue()) > 0.5) {
+            knob_.setValue(v, juce::dontSendNotification);
+            showValue();
+        }
+    }
+
+    std::function<float()> get_;
+    std::function<void(float)> set_;
+    juce::Label label_;
+    juce::Slider knob_;
+};
+
 } // namespace
 
-PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p)
+PluginEditorWindow::PluginEditorWindow(
+    IHostedPluginInstance& p, std::function<float()> getMix, std::function<void(float)> setMix)
     : juce::DocumentWindow(p.name().empty() ? juce::String("Plugin") : juce::String::fromUTF8(p.name().c_str()),
           juce::Colours::black, juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton) {
-    setUsingNativeTitleBar(true);
+    // An effect gets Nota's Mix knob in its title bar, which Windows' own title bar can't hold:
+    // those windows draw their own (dark, Nota's colours). Instruments keep the native one.
+    const bool hostMix = static_cast<bool>(setMix);
+    if (hostMix) {
+        titleLook_ = std::make_unique<NotaTitleLook>();
+        setLookAndFeel(titleLook_.get());
+        setUsingNativeTitleBar(false);
+        setTitleBarHeight(34);
+        setTitleBarTextCentred(false);
+    } else {
+        setUsingNativeTitleBar(true);
+    }
     setSize(400, 300);
 #if defined(_WIN32)
     // Owned by Nota's main window instead: above Nota only, under its taskbar button (WinBridges.h).
@@ -403,14 +562,21 @@ PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p)
 #endif
 
     bool editorResizable = true;
+    std::unique_ptr<juce::Component> content;
     if (auto* juceInst = static_cast<juce::AudioPluginInstance*>(p.nativeJuceInstance())) {
-        auto content = std::make_unique<JuceWrapperContent>(*juceInst);
-        editorResizable = content->editorResizable();
-        setContentOwned(content.release(), true);
+        auto juceContent = std::make_unique<JuceWrapperContent>(*juceInst);
+        editorResizable = juceContent->editorResizable();
+        content = std::move(juceContent);
     } else if (p.hasEditor()) {
-        setContentOwned(new NativeEditorContainer(p), true);
+        content = std::make_unique<NativeEditorContainer>(p);
     } else {
-        setContentOwned(new GenericHostedPluginEditor(p), true);
+        content = std::make_unique<GenericHostedPluginEditor>(p);
+    }
+    setContentOwned(content.release(), true);
+    if (hostMix) {
+        mixKnob_ = std::make_unique<TitleMixKnob>(std::move(getMix), std::move(setMix));
+        Component::addAndMakeVisible(*mixKnob_);
+        resized(); // the window was laid out before the knob existed
     }
 
     setResizable(editorResizable, false);
@@ -424,6 +590,18 @@ PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p)
     installKeyMonitor();
 }
 
+void PluginEditorWindow::resized() {
+    juce::DocumentWindow::resized();
+    if (mixKnob_ == nullptr) return;
+    // At the right of the title bar, just before the minimise and close buttons.
+    const auto bar = getTitleBarArea();
+    int right = bar.getRight();
+    for (auto* b : {getMinimiseButton(), getCloseButton()})
+        if (b != nullptr && b->isVisible()) right = std::min(right, b->getX());
+    mixKnob_->setBounds(right - TitleMixKnob::kWidth - 12, bar.getY() + 3, TitleMixKnob::kWidth, bar.getHeight() - 6);
+    mixKnob_->toFront(false);
+}
+
 void PluginEditorWindow::hide() {
 #if defined(_WIN32)
     if (isVisible()) win::activateOwner(getWindowHandle());
@@ -435,6 +613,7 @@ void PluginEditorWindow::reshow() {
 #if defined(_WIN32)
     if (!isVisible()) win::ownByAppWindow(getWindowHandle());
 #endif
+    if (isMinimised()) setMinimised(false);
     setVisible(true);
     toFront(true);
 }
@@ -443,6 +622,8 @@ PluginEditorWindow::~PluginEditorWindow() {
     removeKeyMonitor();
     releaseHeldKeys();
     clearContentComponent();
+    mixKnob_.reset();
+    setLookAndFeel(nullptr);
 }
 
 bool PluginEditorWindow::keyPressed(const juce::KeyPress& key) {
@@ -513,7 +694,16 @@ void PluginEditorWindow::removeKeyMonitor() {
 }
 
 EditorHost::~EditorHost() {
+    hwnd_.store(nullptr, std::memory_order_release);
     applyOpenState(false);
+}
+
+bool EditorHost::isOpen() const noexcept {
+    if (!open_.load(std::memory_order_acquire)) return false;
+#if defined(_WIN32)
+    if (void* h = hwnd_.load(std::memory_order_acquire); h != nullptr) return win::isShowing(h);
+#endif
+    return true;
 }
 
 void EditorHost::applyOpenState(bool nowOpen) {
@@ -524,17 +714,25 @@ void EditorHost::applyOpenState(bool nowOpen) {
 void EditorHost::open(IHostedPluginInstance& p) {
     if (juce::MessageManager::getInstanceWithoutCreating() == nullptr) return;
     if (window == nullptr) {
-        window = std::make_unique<PluginEditorWindow>(p);
+        window = std::make_unique<PluginEditorWindow>(p, getMix, setMix);
         window->onNoteOn = onNoteOn;
         window->onNoteOff = onNoteOff;
         window->onHide = [this] {
             snapshot();
             applyOpenState(false);
         };
+        hwnd_.store(window->getWindowHandle(), std::memory_order_release);
     } else {
         window->reshow();
     }
     applyOpenState(window != nullptr && window->isVisible());
+    // A picture of the window shortly after it opens too (not only when it hides), once the
+    // editor has drawn itself: the browser's preview images fill in without closing it.
+    std::weak_ptr<int> alive = life_;
+    juce::Timer::callAfterDelay(1500, [this, alive] {
+        if (alive.expired() || window == nullptr || !window->isVisible()) return;
+        snapshot();
+    });
 }
 
 void EditorHost::close() {

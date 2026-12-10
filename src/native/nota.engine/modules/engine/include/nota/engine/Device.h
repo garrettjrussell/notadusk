@@ -92,6 +92,8 @@ class NOTA_ENGINE_CORE_API Engine::Device {
     float sidechainGain() const;
     void setSidechainMix(float mix);
     float sidechainMix() const;
+    void setPluginMix(float mix);
+    float pluginMix() const;
     void setSidechainTapPre(int32_t pre);
     int32_t sidechainTapPre() const;
     int32_t setSidechainKey(int32_t sourceTrackId, int32_t part);

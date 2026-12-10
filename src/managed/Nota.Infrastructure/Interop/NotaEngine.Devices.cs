@@ -403,6 +403,10 @@ public sealed partial class NotaEngine
     { ThrowIfDisposed(); NativeMethods.DeviceSetSidechainMix(_handle, trackId, deviceIndex, mix); }
     public float DeviceSidechainMix(int trackId, int deviceIndex)
     { ThrowIfDisposed(); return NativeMethods.DeviceSidechainMix(_handle, trackId, deviceIndex); }
+    public void SetDevicePluginMix(int trackId, int deviceIndex, float mix)
+    { ThrowIfDisposed(); NativeMethods.DeviceSetPluginMix(_handle, trackId, deviceIndex, mix); }
+    public float DevicePluginMix(int trackId, int deviceIndex)
+    { ThrowIfDisposed(); return NativeMethods.DevicePluginMix(_handle, trackId, deviceIndex); }
 
     public void SetDeviceSidechainTapPre(int trackId, int deviceIndex, bool pre)
     { ThrowIfDisposed(); NativeMethods.DeviceSetSidechainTapPre(_handle, trackId, deviceIndex, pre ? 1 : 0); }

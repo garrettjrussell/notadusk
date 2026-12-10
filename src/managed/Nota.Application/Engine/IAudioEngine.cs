@@ -939,6 +939,10 @@ public interface IAudioEngine : IDisposable
     /// <summary>Dry/wet of the device's effect, 0..1 (Phase D).</summary>
     void SetDeviceSidechainMix(int trackId, int deviceIndex, float mix);
     float DeviceSidechainMix(int trackId, int deviceIndex);
+    /// <summary>Nota's own dry/wet for a hosted plug-in effect, 0..1 (1 = wet, the default). A
+    /// device without a host mix stage, or a rack chain's device, reports -1.</summary>
+    void SetDevicePluginMix(int trackId, int deviceIndex, float mix) { }
+    float DevicePluginMix(int trackId, int deviceIndex) => -1f;
     /// <summary>Source tap point (Phase D): true = pre-FX pre-fader, false = post-FX post-fader.</summary>
     void SetDeviceSidechainTapPre(int trackId, int deviceIndex, bool pre);
     bool DeviceSidechainTapPre(int trackId, int deviceIndex);

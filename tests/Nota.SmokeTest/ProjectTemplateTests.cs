@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
 //
 // Default project template (specs/004-default-project-template): the new-project content
-// (instrument + audio track, "Reverb" and "Delay" returns, both wet only), the
+// (instrument + audio track, "Reverb", "Delay" and "Chorus" returns, all wet only), the
 // nota_engine_clear_undo_history baseline it relies on, and a save/load round trip.
 // Also runnable alone: `dotnet run --project tests/Nota.SmokeTest -- --template`.
 
@@ -13,7 +13,7 @@ namespace Nota.SmokeTest;
 
 internal static class ProjectTemplateTests
 {
-    private const int ReverbWetOnly = 19, DelayWetOnly = 22;
+    private const int ReverbWetOnly = 19, DelayWetOnly = 22, ChorusMix = 10;
 
     public static IEnumerable<(bool ok, string label)> Run()
     {
@@ -49,20 +49,20 @@ internal static class ProjectTemplateTests
         return (tracks, returns);
     }
 
-    private static bool ReturnHolds(IAudioEngine eng, NotaTrackInfo r, string name, int kind, int wetOnly)
+    private static bool ReturnHolds(IAudioEngine eng, NotaTrackInfo r, string name, int kind, int wetOnly, string paramName = "Wet Only")
         => eng.GetTrackName(r.Id) == name
         && eng.TrackDeviceCount(r.Id) == 1
         && eng.TrackDeviceBuiltinKind(r.Id, 0) == kind
-        && eng.DeviceParamName(r.Id, 0, wetOnly) == "Wet Only"
+        && eng.DeviceParamName(r.Id, 0, wetOnly) == paramName
         && eng.DeviceGetParam(r.Id, 0, wetOnly) >= 0.5f;
 
     // Checks shared by the fresh template and its reloaded copy.
     private static IEnumerable<(bool, string)> Shape(IAudioEngine eng, string tag)
     {
         var (tracks, returns) = Split(eng);
-        yield return (tracks.Count == 2 && returns.Count == 2,
-            $"{tag}: 2 tracks + 2 returns (got {tracks.Count} + {returns.Count})");
-        if (tracks.Count != 2 || returns.Count != 2) yield break;
+        yield return (tracks.Count == 2 && returns.Count == 3,
+            $"{tag}: 2 tracks + 3 returns (got {tracks.Count} + {returns.Count})");
+        if (tracks.Count != 2 || returns.Count != 3) yield break;
         var inst = tracks[0];
         var audio = tracks[1];
         yield return (inst.IsInstrument && eng.TrackInstrumentKind(inst.Id) == 6, $"{tag}: track 1 is an instrument with Nota Volt");
@@ -70,10 +70,11 @@ internal static class ProjectTemplateTests
                       && c.IsMidi && c.StartBeat == 0.0 && c.LengthBeats == 4.0,
             $"{tag}: the instrument has the seed 1-bar MIDI clip");
         yield return (audio.Type == 0 && audio.ClipCount == 0, $"{tag}: track 2 is an empty audio track");
-        yield return (eng.TrackReturnIndex(returns[0].Id) == 0 && eng.TrackReturnIndex(returns[1].Id) == 1,
-            $"{tag}: returns are buses A and B");
+        yield return (eng.TrackReturnIndex(returns[0].Id) == 0 && eng.TrackReturnIndex(returns[1].Id) == 1 && eng.TrackReturnIndex(returns[2].Id) == 2,
+            $"{tag}: returns are buses A, B and C");
         yield return (ReturnHolds(eng, returns[0], "Reverb", 2, ReverbWetOnly), $"{tag}: return A = \"Reverb\" with Nota Reverb, Wet Only on");
         yield return (ReturnHolds(eng, returns[1], "Delay", 3, DelayWetOnly), $"{tag}: return B = \"Delay\" with Nota Delay, Wet Only on");
+        yield return (ReturnHolds(eng, returns[2], "Chorus", 25, ChorusMix, "Mix"), $"{tag}: return C = \"Chorus\" with Nota Chorus, Mix 100 %");
     }
 
     private static IEnumerable<(bool, string)> Template()

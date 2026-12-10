@@ -930,6 +930,10 @@ internal class RackChainDeviceEngineProxy : System.Reflection.DispatchProxy
             }
             case nameof(Nota.Application.IAudioEngine.SetDeviceSidechainSource):
                 SetKey((int)args![0]!, k => k with { SourceTrack = (int)args[2]! }); return null;
+            // No host Mix knob on a chain's plug-in: it would reach the track's top-level device at
+            // the same index. The rack's own Dry/wet covers the chain.
+            case nameof(Nota.Application.IAudioEngine.DevicePluginMix):        return -1f;
+            case nameof(Nota.Application.IAudioEngine.SetDevicePluginMix):     return null;
             case nameof(Nota.Application.IAudioEngine.DeviceSidechainGain):    return Key((int)args![0]!)?.GainDb ?? 0f;
             case nameof(Nota.Application.IAudioEngine.SetDeviceSidechainGain):
                 SetKey((int)args![0]!, k => k with { GainDb = (float)args[2]! }); return null;

@@ -632,6 +632,8 @@ public sealed class ProjectService
             dev.SidechainGain = engine.DeviceSidechainGain(trackId, d);
             dev.SidechainMix = engine.DeviceSidechainMix(trackId, d);
             dev.SidechainTapPre = engine.DeviceSidechainTapPre(trackId, d);
+            float pluginMix = engine.DevicePluginMix(trackId, d);
+            dev.PluginMix = pluginMix is >= 0f and < 0.9995f ? pluginMix : null;
             if (bk < 0) // hosted plugin
             {
                 string pid = engine.TrackDevicePluginId(trackId, d);
@@ -756,6 +758,7 @@ public sealed class ProjectService
             engine.SetDeviceSidechainGain(trackId, di, d.SidechainGain);
             engine.SetDeviceSidechainMix(trackId, di, d.SidechainMix);
             engine.SetDeviceSidechainTapPre(trackId, di, d.SidechainTapPre);
+            if (d.PluginMix is float pluginMix) engine.SetDevicePluginMix(trackId, di, pluginMix);
         }
     }
 

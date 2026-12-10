@@ -251,11 +251,63 @@ internal static class PluginCard
         var top = new StackPanel { Spacing = 1, Children = { name, vendor, tags, facts } };
         var actions = new StackPanel { Spacing = 5, Children = { open, save } };
         if (mini && di >= 0 && e.DeviceAcceptsSidechain(t, di)) actions.Children.Insert(0, SidechainLine(e, t, di));
+        if (!info.IsInstrument && di >= 0 && MixLine(ctx, di) is { } mixLine) actions.Children.Insert(0, mixLine);
         var col = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(actions, Dock.Bottom);
         col.Children.Add(actions);
         col.Children.Add(top);
         return col;
+    }
+
+    // Nota's own dry/wet for the plug-in, the same value as the Mix strip on its window: every
+    // effect gets one, whether the plug-in has a mix control of its own or not.
+    private static Control? MixLine(DeviceCardContext ctx, int di)
+    {
+        var e = ctx.Engine; int t = ctx.TrackId;
+        float now;
+        try { now = e.DevicePluginMix(t, di); } catch { return null; }
+        if (now < 0) return null;   // no host mix here (a rack chain's plug-in)
+
+        static string Pct(double v) => NotaNum.F($"{v * 100:0} %");
+        var value = new TextBlock
+        {
+            Text = Pct(now), FontFamily = NotaFonts.ValuesFamily, FontSize = NotaType.Value, Foreground = TextPrimary,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var knob = new Knob(Math.Clamp(now, 0, 1), 1.0) { Inline = true, Accent = true, Default = 1.0, Format = Pct };
+        bool dragging = false;
+        knob.GestureBegin += () => dragging = true;
+        knob.GestureEnd += () => { dragging = false; ctx.NotifyChanged(); };
+        knob.ValueChanged += v =>
+        {
+            try { e.SetDevicePluginMix(t, di, (float)v); } catch { }
+            value.Text = Pct(v);
+        };
+        ToolTip.SetTip(knob, "Dry/wet for this plug-in, set by Nota. Double-click for 100 %.");
+        // The window's Mix strip sets the same value: follow it.
+        long nextSync = 0;
+        ctx.AddDeviceRefresher(() =>
+        {
+            long tick = Environment.TickCount64;
+            if (dragging || tick < nextSync) return;
+            nextSync = tick + 250;
+            float m;
+            try { m = e.DevicePluginMix(t, di); } catch { return; }
+            if (m < 0 || Math.Abs(m - knob.Value) < 0.005) return;
+            knob.Value = m;
+            value.Text = Pct(m);
+        });
+
+        var label = new TextBlock
+        {
+            Text = NotaText.Label("Mix"), FontSize = NotaType.RowLabel, FontWeight = FontWeight.Medium,
+            Foreground = TextTertiary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0),
+        };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(0, 0, 0, 3) };
+        Grid.SetColumn(value, 1); value.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(knob, 2);
+        g.Children.Add(label); g.Children.Add(value); g.Children.Add(knob);
+        return g;
     }
 
     // S has no room for the sidechain controls: it names the source; L edits it.
