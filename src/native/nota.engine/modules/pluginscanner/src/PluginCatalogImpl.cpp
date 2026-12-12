@@ -123,6 +123,18 @@ std::string pathKey(std::string s) {
     return s;
 }
 
+// The bundle a path is inside, as a pathKey: "...\x.vst3\contents\x86_64-win\x.vst3" -> "...\x.vst3".
+// Some VST3s are catalogued by the binary inside their bundle while discovery lists the bundle
+// itself; without this they never match and are probed again on every scan. Other paths are
+// returned unchanged.
+std::string bundleKey(const std::string& path) {
+    std::string k = pathKey(path);
+    const std::string marker = ".vst3\\contents\\";
+    const auto at = k.find(marker);
+    if (at != std::string::npos) k.resize(at + 5);
+    return k;
+}
+
 } // namespace
 
 PluginCatalogImpl::PluginCatalogImpl(
@@ -484,10 +496,10 @@ std::vector<std::string> PluginCatalogImpl::unknownCandidates(
     // Known files, compared the way the OS does (a path in another case is the same file).
     std::set<std::string> known;
     for (const auto& entry : entries_)
-        if (entry.formatName == formatId) known.insert(pathKey(entry.fileOrIdentifier));
+        if (entry.formatName == formatId) known.insert(bundleKey(entry.fileOrIdentifier));
     std::set<std::string> queued;
     for (const auto& candidate : discovered) {
-        const auto k = pathKey(candidate);
+        const auto k = bundleKey(candidate);
         if (known.count(k) != 0 || !queued.insert(k).second) continue; // known, or listed twice
 
         if (const auto f = failed_.find(candidate); f != failed_.end()) {

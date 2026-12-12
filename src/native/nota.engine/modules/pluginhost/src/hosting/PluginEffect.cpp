@@ -3,6 +3,7 @@
 
 #include "hosting/PluginEffect.h"
 
+#include "hosting/PluginGuard.h"
 #include "hosting/PluginCommon.h"
 #include "hosting/PluginLoader.h"
 #include "nota/dsp/Device.h"
@@ -58,6 +59,10 @@ PluginEffect::PluginEffect(const dsp::PluginDescriptor& desc, double sr, int32_t
     sr_ = sr;
     requestedBlock_ = maxBlock;
     maxBlock_ = std::min(maxBlock, kPluginMaxBlock);
+    startLoad();
+}
+
+void PluginEffect::startLoad() {
     load_ = PluginLoader::instance().request(desc_, *registry_, [this](std::string& error) {
         auto inst = createHostedPluginInstance(*registry_, desc_, sr_, HostedProcessBuffer::framesPerCall, &error);
         return inst != nullptr && attach(std::move(inst));
@@ -65,13 +70,19 @@ PluginEffect::PluginEffect(const dsp::PluginDescriptor& desc, double sr, int32_t
 }
 
 PluginEffect::~PluginEffect() {
+    crashHook_.reset();
+    if (crashed()) editor_.abandon(); // its window is never torn down (that runs the plug-in's code)
     if (load_) PluginLoader::instance().cancel(load_);
     if (plugin_) plugin_->setListener(nullptr);
 }
 
 bool PluginEffect::attach(std::unique_ptr<IHostedPluginInstance> p) {
-    if (!p || plugin_) return false;
-    plugin_ = std::move(p);
+    if (!p || (plugin_ && !plugin_->hasCrashed())) return false;
+    // A crashed instance is let go, never destroyed: the audio thread may still be on it, and its
+    // destructor would run on broken state. swap() never leaves plugin_ empty in between.
+    plugin_.swap(p);
+    (void)p.release();
+    if (auto s = crashStateOf(*plugin_)) crashHook_ = onCrashOnUiThread(s, [this] { editor_.abandon(); });
     name_ = plugin_->name();
     setSampleRate(sr_, requestedBlock_);
     if (!pendingState_.empty()) {
@@ -86,18 +97,25 @@ bool PluginEffect::attach(std::unique_ptr<IHostedPluginInstance> p) {
 }
 
 int32_t PluginEffect::pluginLoadState() const {
+    if (crashed()) return static_cast<int32_t>(LoadState::Failed);
     return load_ ? static_cast<int32_t>(load_->state()) : 0;
 }
 
 int32_t PluginEffect::pluginLoadReasonCode() const {
+    if (crashed()) return static_cast<int32_t>(LoadReason::Crashed);
     return load_ ? static_cast<int32_t>(load_->reason()) : 0;
 }
 
 std::string PluginEffect::pluginLoadReasonArg() const {
+    if (crashed()) return name_;
     return load_ ? load_->reasonArg() : std::string{};
 }
 
 void PluginEffect::pluginLoadAction(int32_t action) {
+    if (crashed()) {
+        if (static_cast<LoadAction>(action) == LoadAction::TryAgain) reloadAfterCrash();
+        return;
+    }
     if (load_) PluginLoader::instance().act(load_, static_cast<LoadAction>(action));
 }
 
@@ -170,7 +188,7 @@ void PluginEffect::process(float* buf, int32_t frames) {
     const int32_t scFrames = scFrames_;
     scBuf_ = nullptr;
     scFrames_ = 0;
-    if (frames <= 0 || !live_.load(std::memory_order_acquire)) return;
+    if (frames <= 0 || !live_.load(std::memory_order_acquire) || plugin_->hasCrashed()) return;
 
     const bool mainInSilent =
         dsp::SilenceGate::isBufferSilent(buf, frames * 2, dsp::SilenceGate::kDefaultReleaseThreshold);
@@ -184,7 +202,8 @@ void PluginEffect::processPlanar(dsp::PlanarAudioSpan io, int32_t frames) {
     const int32_t scFrames = scFrames_;
     scBuf_ = nullptr;
     scFrames_ = 0;
-    if (frames <= 0 || !live_.load(std::memory_order_acquire) || !io.left() || !io.right()) return;
+    if (frames <= 0 || !live_.load(std::memory_order_acquire) || plugin_->hasCrashed() || !io.left() || !io.right())
+        return;
 
     const bool mainInSilent =
         dsp::SilenceGate::isBufferSilent(io.left(), frames, dsp::SilenceGate::kDefaultReleaseThreshold) &&
@@ -280,7 +299,18 @@ bool PluginEffect::processPlanarPiece(float* dstL, float* dstR, int32_t frames, 
 }
 
 void PluginEffect::openEditor() {
-    if (plugin_) editor_.open(*plugin_);
+    if (plugin_ && !plugin_->hasCrashed()) editor_.open(*plugin_);
+}
+
+// Loads the plug-in again with the settings it last had; the crashed instance stays as it is.
+void PluginEffect::reloadAfterCrash() {
+    editor_.abandon();
+    live_.store(false, std::memory_order_release);
+    pendingState_ = plugin_->getState();
+    if (desc_.name.empty() || desc_.identifier.empty()) desc_ = catalogDescriptionOf(catalog_.lock(), *plugin_);
+    if (load_) PluginLoader::instance().reload(load_);
+    else
+        startLoad();
 }
 
 void PluginEffect::closeEditor() {

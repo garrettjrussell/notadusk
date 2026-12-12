@@ -517,7 +517,7 @@ public enum PluginLoadAction { KeepWaiting = 1, GiveUp = 2, TryAgain = 3 }
 public enum PluginLoadReason
 {
     None = 0, WaitingFor = 1, NotResponding = 2, GaveUp = 3, RestartRequired = 4,
-    FrozeNota = 5, Failed = 6, Removed = 7,
+    FrozeNota = 5, Failed = 6, Removed = 7, Crashed = 8,
 }
 
 /// <summary>What a device transfer (specs/043) moves: an audio effect, a MIDI effect or the

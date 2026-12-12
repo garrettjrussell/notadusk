@@ -210,11 +210,11 @@ internal sealed class ProtocolSurface
             labels[s] = st.KnobMode.Kind == KnobModeKind.Device
                 ? (focused?.Knobs(Math.Clamp(st.Page, 0, Math.Max(0, focused.PageCount - 1)))[s] is { Target: not null } k ? k.Name : "")
                 : modeText;
-            _want.Strip[s] = new SurfaceStripState(id, Pos(ti.Volume / ControlApplier.VolumeMax), ring,
+            _want.Strip[s] = new SurfaceStripState(id, Pos(Nota.Application.VolumeScale.ToPos(ti.Volume)), ring,
                 ti.Muted != 0, ti.Soloed != 0, ti.Armed != 0, id == selectedTrack,
                 TrackNames.Of(_engine, ti), SurfaceState.MeterLevel(peak));
         }
-        _want.MasterFader = Pos(_engine.MasterVolume / ControlApplier.VolumeMax);
+        _want.MasterFader = Pos(Nota.Application.VolumeScale.ToPos(_engine.MasterVolume));
         bool playing = _engine.IsPlaying;
         _want.Play = playing;
         _want.Stop = !playing;

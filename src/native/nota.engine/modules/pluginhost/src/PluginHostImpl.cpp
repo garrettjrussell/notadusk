@@ -7,6 +7,7 @@
 #include "hosting/MacBridges.h"
 #include "hosting/PluginCommon.h"
 #include "hosting/PluginEffect.h"
+#include "hosting/PluginGuard.h"
 #include "hosting/PluginInstrument.h"
 #include "hosting/PluginLoader.h"
 #include "nota/dsp/Device.h"
@@ -176,6 +177,10 @@ void PluginHostImpl::setPluginAutoloadScope(bool enabled) {
 
 std::string PluginHostImpl::takeFrozenPluginNotice() {
     return detail::PluginLoader::instance().takeFrozenNotice();
+}
+
+std::string PluginHostImpl::takePluginCrashNotice() {
+    return detail::takeCrashNotice();
 }
 
 void PluginHostImpl::setAudioWorkgroup(void* workgroup) {

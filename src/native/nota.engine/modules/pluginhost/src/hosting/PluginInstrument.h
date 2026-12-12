@@ -103,6 +103,9 @@ class PluginInstrument final : public dsp::Instrument, private IHostedPluginList
 
   private:
     bool attach(std::unique_ptr<IHostedPluginInstance> p);
+    void startLoad();
+    void reloadAfterCrash();
+    bool crashed() const noexcept { return plugin_ && plugin_->hasCrashed(); }
     void onParameterChanged(int32_t index, float normalizedValue) override;
     void onGestureBegin(int32_t index) override;
     void onGestureEnd(int32_t index) override;
@@ -119,6 +122,7 @@ class PluginInstrument final : public dsp::Instrument, private IHostedPluginList
     PluginHostBackendRegistry* registry_ = nullptr;
     std::vector<uint8_t> pendingState_;
     std::shared_ptr<LoadTicket> load_;
+    std::shared_ptr<void> crashHook_; // hides the editor if the plug-in crashes (PluginGuard.h)
     HostedProcessBuffer processBuffer_;
     std::unique_ptr<IHostedPluginInstance> plugin_;
     double sr_ = 44100.0;

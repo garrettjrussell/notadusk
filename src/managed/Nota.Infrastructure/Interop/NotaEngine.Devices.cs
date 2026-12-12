@@ -81,6 +81,10 @@ public sealed partial class NotaEngine
     /// <summary>The plug-in that was loading when Nota last ended (it froze Nota) — once, then empty.</summary>
     public static string TakeFrozenPluginNotice() => Marshal.PtrToStringUTF8(NativeMethods.PluginHostFrozenNotice()) ?? "";
 
+    /// <summary>The names of plug-ins that crashed and were switched off since the last call
+    /// (newline-separated; empty if none).</summary>
+    public static string TakePluginCrashNotice() => Marshal.PtrToStringUTF8(NativeMethods.PluginHostCrashNotice()) ?? "";
+
     /// <summary>Number of insert effects on a track's device chain.</summary>
     public int TrackDeviceCount(int trackId)
     {

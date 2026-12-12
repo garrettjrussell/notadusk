@@ -563,6 +563,13 @@ public sealed partial class BrowserView : UserControl
 
         // Rebuild the header chips whenever tags/favorites change (also refreshes active state).
         vm.LibraryChanged += RebuildChips;
+        // Hidden from the menu or by ticking the Hidden tag: save the set either way.
+        vm.HiddenDevicesChanged += () =>
+        {
+            if (_settings is not null) { _settings.Current.BrowserHiddenDevices = vm.HiddenKeys.ToList(); _settings.Save(); }
+            if (vm.HiddenKeys.Count == 0) vm.ShowHidden = false;
+            RefreshCounts();
+        };
         RebuildChips();
         // A plug-in rescan can add or remove the Other chip.
         vm.DevicesRebuilt += RebuildCategoryChips;
@@ -740,6 +747,8 @@ public sealed partial class BrowserView : UserControl
         if (auditions) SyncPreview(_pages[index]);
         // Favorite/tag filter chips apply only to the device tabs.
         _chipsHost.IsVisible = index is 0 or 1 or 2;
+        // Each device tab has its own tags (notadusk): drop a tag filter the new tab doesn't offer.
+        if (index is 0 or 1 or 2) { _vm?.ClearTagFilterUnlessOn(index); RebuildChips(); }
         RebuildCategoryChips();
         UpdateFilesBars();
         UpdateProjectsBar();
@@ -912,6 +921,21 @@ public sealed partial class BrowserView : UserControl
             Classes = { "RowName" },
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        // A plug-in's format (VST3, VST2, CLAP, AU) right after its name, small and quiet
+        // (notadusk): the same plug-in installed in two formats reads apart at a glance.
+        if (item.IsPlugin && item.Format.Length > 0)
+        {
+            string shown = name.Text ?? "";
+            name.Text = null;
+            name.Inlines = new Avalonia.Controls.Documents.InlineCollection
+            {
+                new Avalonia.Controls.Documents.Run(shown),
+                new Avalonia.Controls.Documents.Run("  " + item.Format)
+                {
+                    FontSize = 9.5, FontWeight = FontWeight.Normal, Foreground = NotaPalette.TextTertiary,
+                },
+            };
+        }
         if (child || item.Size is not null) name.Classes.Add("child");
         if (item.Unavailable) name.Classes.Add("unavailable");
         // The selected clip's source file (spec 092, #581): an orange edge and name.
@@ -1011,6 +1035,141 @@ public sealed partial class BrowserView : UserControl
 
     // Right-click ▸ Capture preview image: opens the plug-in's window (it must be on a track)
     // and takes its picture as it is on screen (PluginPreviewCapture).
+    // Where the plug-in is on disk, and the installed program that removes it (notadusk).
+    private void AddPluginFileItems(MenuFlyout flyout, BrowserItem item)
+    {
+        string? file = PluginFiles.FileOf(item.PluginId);
+        bool there = file is not null && (File.Exists(file) || Directory.Exists(file));
+        var reveal = new MenuItem
+        {
+            Header = OperatingSystem.IsWindows() ? Loc.T("browser.show_in_explorer") : Loc.T("browser.show_in_file_manager"),
+            IsEnabled = there,
+        };
+        if (file is not null) ToolTip.SetTip(reveal, file);
+        reveal.Click += (_, _) => { if (file is null || !PluginFiles.Reveal(file)) Say(Loc.F("browser.couldnt_show_file", item.Name)); };
+        flyout.Items.Add(reveal);
+
+        // Is it really still installed? (After an uninstall that left files behind, or one done
+        // outside Nota.) Not found → offer to take it off the list.
+        var check = new MenuItem { Header = Loc.T("browser.check_installed") };
+        check.Click += async (_, _) => await CheckInstalledAsync(item, file);
+        flyout.Items.Add(check);
+        if (file is not null && !there) return;
+
+        if (!OperatingSystem.IsWindows()) return;
+        // One item: this plug-in's own uninstaller when Windows lists one, else the Installed apps page.
+        if (PluginFiles.FindUninstallers(item.Name, item.Vendor, file) is [var u, ..])
+        {
+            var mi = new MenuItem { Header = Loc.T("browser.uninstall") + "…" };
+            ToolTip.SetTip(mi, u.Publisher.Length > 0 ? $"{u.DisplayName} · {u.Publisher}" : u.DisplayName);
+            mi.Click += async (_, _) => await UninstallAsync(item, u);
+            flyout.Items.Add(mi);
+        }
+        else
+        {
+            var apps = new MenuItem { Header = Loc.T("browser.open_installed_apps") };
+            ToolTip.SetTip(apps, Loc.T("browser.no_uninstaller_found"));
+            apps.Click += (_, _) => PluginFiles.OpenInstalledApps();
+            flyout.Items.Add(apps);
+        }
+    }
+
+    // Studio Pro's plug-in folders → browser tags (StudioProFolders).
+    private async System.Threading.Tasks.Task ImportStudioProTagsAsync()
+    {
+        if (_vm is null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var path = StudioProFolders.FindSettings();
+        if (path is null) { Say(Loc.T("browser.import_studio_pro_none")); return; }
+        List<StudioProFolders.Entry> entries;
+        try { entries = StudioProFolders.Read(path); }
+        catch (Exception ex) { Say(Loc.F("browser.import_studio_pro_failed", ex.Message)); return; }
+        int folders = entries.Select(e => e.Path).Distinct().Count();
+        bool go = await new ConfirmWindow(Loc.T("browser.import_studio_pro_title"),
+            Loc.F("browser.import_studio_pro_body", folders, path),
+            Loc.T("browser.import_studio_pro_go"), Loc.T("common.cancel")).ShowDialog<bool>(owner);
+        if (!go) return;
+        var r = _vm.ImportFolderTags(entries);
+        RebuildChips();
+        RefreshRows();
+        Say(Loc.F("browser.import_studio_pro_done", r.Plugins, r.TagsUsed, r.TagsCreated));
+    }
+
+    private async System.Threading.Tasks.Task UninstallAsync(BrowserItem item, PluginFiles.Uninstaller u)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        bool go = await new ConfirmWindow(Loc.T("browser.uninstall_title"), Loc.F("browser.uninstall_body", u.DisplayName, item.Name),
+            Loc.T("browser.uninstall_go"), Loc.T("common.cancel")).ShowDialog<bool>(owner);
+        if (!go) return;
+        if (!PluginFiles.RunUninstaller(u)) { Say(Loc.F("browser.uninstaller_failed", u.DisplayName)); return; }
+        Say(Loc.F("browser.uninstaller_started", u.DisplayName));
+        if (PluginFiles.FileOf(item.PluginId) is { } file) _ = WatchUninstallAsync(item.Name, file);
+    }
+
+    private async System.Threading.Tasks.Task CheckInstalledAsync(BrowserItem item, string? file)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        var presence = file is null ? PluginFiles.Presence.Missing : PluginFiles.Check(file);
+        if (presence == PluginFiles.Presence.Installed)
+        {
+            bool show = await new ConfirmWindow(Loc.T("browser.check_found_title"), Loc.F("browser.check_found_body", item.Name, file!),
+                OperatingSystem.IsWindows() ? Loc.T("browser.show_in_explorer") : Loc.T("browser.show_in_file_manager"), Loc.T("browser.check_ok")).ShowDialog<bool>(owner);
+            if (show) PluginFiles.Reveal(file!);
+            return;
+        }
+        string body = presence == PluginFiles.Presence.Leftover
+            ? Loc.F("browser.check_leftover_body", item.Name, file!)
+            : Loc.F("browser.check_missing_body", item.Name, file ?? "");
+        bool remove = await new ConfirmWindow(Loc.T("browser.check_missing_title"), body,
+            Loc.T("browser.remove_from_list"), Loc.T("common.cancel")).ShowDialog<bool>(owner);
+        if (!remove) return;
+        if (presence == PluginFiles.Presence.Missing && file is not null)
+        {
+            await DropRemovedAsync(item.Name, file);
+            return;
+        }
+        // Only an empty folder is left (or Nota never knew the file): a rescan would keep the
+        // entry, so turn it off instead: gone from the browser, back on from Preferences ▸ Plug-ins.
+        if (App.Services?.GetService(typeof(PluginAvailability)) is PluginAvailability plugins)
+        {
+            plugins.SetEnabled(item.PluginId, false);
+            Say(Loc.F("browser.removed_from_list", item.Name));
+        }
+    }
+
+    // The uninstaller runs on its own (often handing off to a copy of itself, so its process
+    // exiting says nothing): watch the plug-in's file instead, for up to an hour, and once it
+    // is gone take the plug-in off the list.
+    private async System.Threading.Tasks.Task WatchUninstallAsync(string name, string file)
+    {
+        var until = DateTime.UtcNow.AddHours(1);
+        while (DateTime.UtcNow < until)
+        {
+            await System.Threading.Tasks.Task.Delay(2000);
+            if (!File.Exists(file) && !Directory.Exists(file)) { await DropRemovedAsync(name, file); return; }
+        }
+    }
+
+    // Every rescan first drops the catalog entries whose files are gone (all of them, not just
+    // this one). Pointed at an empty folder it finds nothing to probe, so that is all it does,
+    // in well under a second. (The plug-in's own folder is usually the shared VST3 folder,
+    // where a narrow rescan still re-probes hundreds of files.)
+    private async System.Threading.Tasks.Task DropRemovedAsync(string name, string file)
+    {
+        if (PluginScan.WorkerPath is not { } worker || _vm is null) return;
+        if (App.Services?.GetService(typeof(IPluginCatalog)) is not IPluginCatalog catalog) return;
+        Say(Loc.F("browser.removing_from_list", name));
+        string empty = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nota-empty-scan");
+        try
+        {
+            Directory.CreateDirectory(empty);
+            foreach (var leftover in Directory.EnumerateFileSystemEntries(empty)) { try { File.Delete(leftover); } catch { } }
+            await System.Threading.Tasks.Task.Run(() => catalog.Scan(worker, empty, false));
+        }
+        catch { Say(Loc.F("browser.couldnt_remove_from_list", name)); return; }
+        _vm.RefreshPluginCatalog();
+        Say(Loc.F("browser.removed_from_list", name));
+    }
+
     private async System.Threading.Tasks.Task CapturePreviewImageAsync(BrowserItem item)
     {
         if (App.Services?.GetService(typeof(IAudioEngine)) is not IAudioEngine engine) return;
@@ -1153,6 +1312,8 @@ public sealed partial class BrowserView : UserControl
 
     private static string RowTag(BrowserItem it) => it.Kind switch
     {
+        // A plug-in's format sits by its name, so the tag is its maker alone.
+        _ when it.IsPlugin && it.Format.Length > 0 => it.Vendor,
         BrowserItemKind.Folder => "",
         BrowserItemKind.Preset => it.Depth > 0 ? "" : it.Sub,
         BrowserItemKind.Sample or BrowserItemKind.MidiFile => System.IO.Path.GetExtension(it.Path).TrimStart('.').ToLowerInvariant(),
@@ -1292,6 +1453,9 @@ public sealed partial class BrowserView : UserControl
         var editTags = new MenuItem { Header = Loc.T("browser.edit_tags") };
         editTags.Click += (_, _) => EditTagsRequested?.Invoke(null);
         flyout.Items.Add(editTags);
+        var importTags = new MenuItem { Header = Loc.T("browser.import_studio_pro_tags") };
+        importTags.Click += async (_, _) => await ImportStudioProTagsAsync();
+        flyout.Items.Add(importTags);
         flyout.ShowAt(anchor);
     }
 
@@ -1466,12 +1630,13 @@ public sealed partial class BrowserView : UserControl
         _chipsPanel.ClearChips();   // the "+N" is a permanent child, not one of the chips
         if (_vm is null) return;
         _chipsPanel.Children.Add(MakeChip(Loc.T("browser.favorites"), null,
-            _vm.FilterMode == BrowserFilter.Favorites, () => ToggleFilter(BrowserFilter.Favorites, "")));
-        foreach (var t in _vm.Tags)
+            _vm.FilterMode == BrowserFilter.Favorites, () => ToggleFilter(BrowserFilter.Favorites, ""), small: true));
+        // Only this tab's tags: instrument tags on Instruments, effect tags on the effect tabs.
+        foreach (var t in _vm.TagsOn(_active is 0 or 1 or 2 ? _active : 0))
         {
             var tag = t;
             bool active = _vm.FilterMode == BrowserFilter.Tag && _vm.FilterTagId == tag.Id;
-            _chipsPanel.Children.Add(MakeChip(tag.Title, tag.Color, active, () => ToggleFilter(BrowserFilter.Tag, tag.Id)));
+            _chipsPanel.Children.Add(MakeChip(tag.Title, tag.Color, active, () => ToggleFilter(BrowserFilter.Tag, tag.Id), small: true));
         }
         _chipsPanel.InvalidateMeasure();
     }
@@ -1634,21 +1799,22 @@ public sealed partial class BrowserView : UserControl
     // A filter chip (almanac § Controls): 20 tall, pill, 9px sides, one line. A dot carries
     // the category colour in place of an icon. Engaged is a brass edge and brass text on the
     // brass wash — solid brass belongs to the one primary action in a context, not a filter.
-    private ChipBorder MakeChip(string text, string? colorHex, bool active, Action onClick)
+    private ChipBorder MakeChip(string text, string? colorHex, bool active, Action onClick, bool small = false)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        // small: the compact favorite / tag chips (notadusk), 18 high in 10.5, so they all fit.
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = small ? 4 : 5, VerticalAlignment = VerticalAlignment.Center };
         if (colorHex is not null)
-            content.Children.Add(new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Fill = BrushFromHex(colorHex) });
+            content.Children.Add(new Ellipse { Width = small ? 5 : 6, Height = small ? 5 : 6, VerticalAlignment = VerticalAlignment.Center, Fill = BrushFromHex(colorHex) });
         // Style guide: 24 high, 10 padding, corner 7, the well, 12 in ink 2; on, the soft tint
         // with orange text (a filter is picked, not live).
-        var tb = new TextBlock { Text = text, FontSize = NotaType.Body, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBlock { Text = text, FontSize = small ? 10.5 : NotaType.Body, VerticalAlignment = VerticalAlignment.Center };
         tb.BindResource(TextBlock.ForegroundProperty, active ? "Brush.AccentBright" : "Brush.TextSecondary");
         content.Children.Add(tb);
 
         var chip = new ChipBorder
         {
             Label = text, ColorHex = colorHex, Active = active, OnClick = onClick,
-            Height = NotaSize.Chip, CornerRadius = NotaRadius.Group, Padding = new Thickness(10, 0),
+            Height = small ? 18 : NotaSize.Chip, CornerRadius = small ? new CornerRadius(5) : NotaRadius.Group, Padding = new Thickness(small ? 7 : 10, 0),
             Cursor = new Cursor(StandardCursorType.Hand), Child = content,
         };
         chip.BindResource(Border.BackgroundProperty, active ? "Brush.AccentSoft" : "Brush.Well");
@@ -1704,59 +1870,41 @@ public sealed partial class BrowserView : UserControl
             get { foreach (var c in Children) if (c is ChipBorder cb) yield return cb; }
         }
 
+        // notadusk: every chip stays in sight. They wrap onto as many lines as they need
+        // instead of collapsing into a "+N" (the chips are small enough that it stays short).
+        private const double RowGap = 4;
+
+        private List<Rect> Layout(double width, out double height)
+        {
+            var rects = new List<Rect>();
+            double x = 0, y = 0, rowH = 0;
+            foreach (var c in Chips)
+            {
+                var s = c.DesiredSize;
+                if (x > 0 && x + s.Width > width) { x = 0; y += rowH + RowGap; rowH = 0; }
+                rects.Add(new Rect(x, y, s.Width, s.Height));
+                x += s.Width + Gap;
+                rowH = Math.Max(rowH, s.Height);
+            }
+            height = y + rowH;
+            return rects;
+        }
+
         protected override Size MeasureOverride(Size availableSize)
         {
             foreach (var c in Children) c.Measure(Size.Infinity);
-            return new Size(0, 20);   // one chip row, whatever the width
+            double w = double.IsInfinity(availableSize.Width) ? 10000 : availableSize.Width;
+            Layout(w, out double h);
+            return new Size(0, h);
         }
 
         protected override Size ArrangeOverride(Size finalSize)
         {
             _hidden.Clear();
-            var chips = new List<ChipBorder>(Chips);
-
-            // Park anything that doesn't fit outside the panel; ClipToBounds swallows it.
-            // Toggling IsVisible from inside Arrange would re-enter layout and leave a chip
-            // painted where it was last arranged.
-            void Park(Control c) => c.Arrange(new Rect(finalSize.Width, 0, 0, 0));
-
-            double total = 0;
-            foreach (var c in chips) total += c.DesiredSize.Width + Gap;
-            if (total - Gap <= finalSize.Width)
-            {
-                double x0 = 0;
-                foreach (var c in chips)
-                {
-                    c.Arrange(new Rect(x0, 0, c.DesiredSize.Width, 20));
-                    x0 += c.DesiredSize.Width + Gap;
-                }
-                Park(_overflow);
-                return finalSize;
-            }
-
-            // Reserve the "+N" width up front so the last chip never sits under it. Its
-            // widest form is the one where everything is hidden, so measure that.
-            _overflowText.Text = "+" + chips.Count;
-            _overflow.Measure(Size.Infinity);
-            double reserve = _overflow.DesiredSize.Width + Gap;
-            double x = 0;
-            foreach (var c in chips)
-            {
-                double w = c.DesiredSize.Width;
-                if (_hidden.Count == 0 && x + w + reserve <= finalSize.Width)
-                {
-                    c.Arrange(new Rect(x, 0, w, 20));
-                    x += w + Gap;
-                }
-                else
-                {
-                    Park(c);          // once one chip is out, the rest follow it — order stays
-                    _hidden.Add(c);
-                }
-            }
-            _overflowText.Text = "+" + _hidden.Count;
-            _overflow.Measure(Size.Infinity);
-            _overflow.Arrange(new Rect(x, 0, _overflow.DesiredSize.Width, 20));
+            var rects = Layout(finalSize.Width, out _);
+            int i = 0;
+            foreach (var c in Chips) c.Arrange(rects[i++]);
+            _overflow.Arrange(new Rect(finalSize.Width, 0, 0, 0));   // never needed now
             return finalSize;
         }
     }
@@ -1815,13 +1963,7 @@ public sealed partial class BrowserView : UserControl
             // Hide from the browser (saved); a hidden one shows again under ⋮ ▸ Show hidden devices.
             bool hidden = _vm.IsHidden(item);
             var hideItem = new MenuItem { Header = hidden ? Loc.T("browser.unhide") : Loc.T("browser.hide_from_browser") };
-            hideItem.Click += (_, _) =>
-            {
-                if (!_vm.SetHidden(item, !hidden)) return;
-                if (_settings is not null) { _settings.Current.BrowserHiddenDevices = _vm.HiddenKeys.ToList(); _settings.Save(); }
-                if (_vm.HiddenKeys.Count == 0) _vm.ShowHidden = false;
-                RefreshCounts();
-            };
+            hideItem.Click += (_, _) => _vm.SetHidden(item, !hidden);   // saved by HiddenDevicesChanged
             flyout.Items.Add(hideItem);
 
             // A plug-in's preview picture by hand: for an editor the automatic capture can't see.
@@ -1836,6 +1978,7 @@ public sealed partial class BrowserView : UserControl
                     removePicture.Click += (_, _) => PluginPreviewCache.Remove(item.PluginId);
                     flyout.Items.Add(removePicture);
                 }
+                AddPluginFileItems(flyout, item);
             }
 
             var tagsMenu = new MenuItem { Header = Loc.T("browser.tags") };

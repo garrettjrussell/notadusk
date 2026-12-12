@@ -46,6 +46,9 @@ internal static partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "nota_pluginhost_frozen_notice")]
     internal static partial IntPtr PluginHostFrozenNotice();
 
+    [LibraryImport(Lib, EntryPoint = "nota_pluginhost_crash_notice")]
+    internal static partial IntPtr PluginHostCrashNotice();
+
     [LibraryImport(Lib, EntryPoint = "nota_track_device_count")]
     internal static partial int TrackDeviceCount(IntPtr engine, int trackId);
 

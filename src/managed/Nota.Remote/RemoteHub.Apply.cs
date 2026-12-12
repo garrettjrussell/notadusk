@@ -13,7 +13,7 @@ namespace Nota.Remote;
 
 public sealed partial class RemoteHub
 {
-    private const float VolumeMax = 1.5f;   // track / master fader travel (VFader.Max)
+    private static readonly float VolumeMax = (float)VolumeScale.MaxGain;   // track / master fader travel (+15 dB)
     private static readonly TimeSpan FaderHold = TimeSpan.FromMilliseconds(700);
 
     // Faders a phone is moving right now: another phone sees "Anna has it" on that fader.

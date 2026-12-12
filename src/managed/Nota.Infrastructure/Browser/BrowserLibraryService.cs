@@ -101,8 +101,30 @@ public sealed class BrowserLibraryService : IBrowserLibrary
         Save();
     }
 
+    private int _deferred;
+    private bool _dirty;
+
+    public System.IDisposable DeferSave()
+    {
+        _deferred++;
+        return new Deferral(this);
+    }
+
+    private sealed class Deferral(BrowserLibraryService owner) : System.IDisposable
+    {
+        private bool _done;
+        public void Dispose()
+        {
+            if (_done) return;
+            _done = true;
+            if (--owner._deferred == 0 && owner._dirty) owner.Save();
+        }
+    }
+
     public void Save()
     {
+        if (_deferred > 0) { _dirty = true; return; }
+        _dirty = false;
         try { File.WriteAllText(_path, JsonSerializer.Serialize(_data, JsonOpts)); }
         catch { /* best-effort; not fatal */ }
         Changed?.Invoke();

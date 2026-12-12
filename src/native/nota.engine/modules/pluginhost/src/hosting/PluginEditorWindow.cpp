@@ -5,6 +5,7 @@
 
 #include "hosting/EditorSnapshot.h"
 #include "hosting/MacBridges.h"
+#include "hosting/PluginGuard.h"
 #include "hosting/WinBridges.h"
 #include "nota/core/EditorKeys.h"
 #include "nota/pluginhost/IHostedPluginInstance.h"
@@ -712,9 +713,27 @@ void EditorHost::applyOpenState(bool nowOpen) {
 }
 
 void EditorHost::open(IHostedPluginInstance& p) {
-    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr) return;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr || p.hasCrashed()) return;
     if (window == nullptr) {
-        window = std::make_unique<PluginEditorWindow>(p, getMix, setMix);
+        // Making the window makes the plug-in's editor (its code): under the crash guard.
+        struct Make {
+            EditorHost* host;
+            IHostedPluginInstance* plugin;
+            std::unique_ptr<PluginEditorWindow> made;
+        } make{this, &p, nullptr};
+        const bool ok = p.callGuarded(
+            [](void* ctx) {
+                auto* m = static_cast<Make*>(ctx);
+                m->made = std::make_unique<PluginEditorWindow>(*m->plugin, m->host->getMix, m->host->setMix);
+            },
+            &make);
+        if (!ok) {
+            (void)make.made.release(); // half-made around a crashed plug-in: never torn down
+            applyOpenState(false);
+            return;
+        }
+        window = std::move(make.made);
+        win::guardPluginWindows(window->getWindowHandle());
         window->onNoteOn = onNoteOn;
         window->onNoteOff = onNoteOff;
         window->onHide = [this] {
@@ -731,8 +750,20 @@ void EditorHost::open(IHostedPluginInstance& p) {
     std::weak_ptr<int> alive = life_;
     juce::Timer::callAfterDelay(1500, [this, alive] {
         if (alive.expired() || window == nullptr || !window->isVisible()) return;
+        win::guardPluginWindows(window->getWindowHandle()); // windows the editor made since it opened
         snapshot();
     });
+}
+
+void EditorHost::abandon() {
+    hwnd_.store(nullptr, std::memory_order_release);
+    if (window != nullptr) {
+        // Hidden and let go, not destroyed: tearing it down would run the crashed plug-in's code.
+        window->onHide = nullptr;
+        window->hide();
+        (void)window.release();
+    }
+    applyOpenState(false);
 }
 
 void EditorHost::close() {

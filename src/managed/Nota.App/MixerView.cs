@@ -1137,10 +1137,10 @@ public sealed partial class MixerView : UserControl
         return new Border { Height = 38, BorderBrush = BorderInner, BorderThickness = new Thickness(0, 0, 0, 1), Child = row };
     }
 
-    // Fader travel is 0..1.5 linear (VFader.Max), i.e. up to ~+3.5 dB; the dB
+    // Fader travel reaches +15 dB (VolumeScale.MaxGain, the VFader's top); the dB
     // read-out is drag-editable and double-click-typeable (HANDOFF §4), kept in
     // two-way sync with the fader.
-    private const double MaxLin = 1.5;
+    private static readonly double MaxLin = Nota.Application.VolumeScale.MaxGain;
     private static readonly double MaxDb = AudioMath.LinToDb(MaxLin);
     // The field's floor is silence: the fader's bottom, a drag to it or a typed "-inf" all read
     // "−∞" (#453), and anything quieter than −60 dB reads −∞ too, as the track headers do.

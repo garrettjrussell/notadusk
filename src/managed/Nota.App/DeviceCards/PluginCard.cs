@@ -63,6 +63,11 @@ internal static class PluginCard
         // card's body, with what can be done about it.
         if (LoadState(ctx.Engine, ctx.TrackId, di) is var ls && ls != PluginLoadState.Loaded)
             return Section(LoadColumn(ctx, di, info, ls));
+        // A plug-in that crashes while its card is up (PluginGuard): show the crash card at once.
+        ctx.AddDeviceRefresher(() =>
+        {
+            if (LoadState(ctx.Engine, ctx.TrackId, di) != PluginLoadState.Loaded) ctx.RequestRebuild();
+        });
         if (state.Mini) return new Panel { Children = { Backdrop(ctx, di), Section(InfoColumn(ctx, di, info, mini: true), filled: false) } };
 
         var e = ctx.Engine; int t = ctx.TrackId;
@@ -91,6 +96,12 @@ internal static class PluginCard
 
     // ---- a plug-in that hasn't loaded (yet) --------------------------------------
 
+    private static bool IsCrash(IAudioEngine e, int t, int di)
+    {
+        try { return e.DevicePluginLoadReasonCode(t, di) == PluginLoadReason.Crashed; }
+        catch { return false; }
+    }
+
     private static PluginLoadState LoadState(IAudioEngine e, int t, int di)
     {
         try { return e.DevicePluginLoadState(t, di); }
@@ -108,6 +119,7 @@ internal static class PluginCard
         PluginLoadReason.Failed when arg.Length > 0 => Loc.F("device.plugin.load.reason.failed_n", arg),
         PluginLoadReason.Failed => Loc.T("device.plugin.load.reason.failed"),
         PluginLoadReason.Removed => Loc.T("device.plugin.load.reason.removed"),
+        PluginLoadReason.Crashed => Loc.T("device.plugin.load.reason.crashed"),
         _ => "",
     };
 
@@ -128,6 +140,7 @@ internal static class PluginCard
                 PluginLoadState.Waiting => Loc.T("device.plugin.load.waiting"),
                 PluginLoadState.Loading => Loc.T("device.plugin.load.loading"),
                 PluginLoadState.NotResponding => Loc.T("device.plugin.load.not_responding"),
+                _ when IsCrash(e, t, di) => Loc.T("device.plugin.load.crashed"),
                 _ => Loc.T("device.plugin.load.failed"),
             },
             FontSize = NotaType.Body, FontWeight = FontWeight.Medium, Margin = new Thickness(0, 6, 0, 0),

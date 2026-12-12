@@ -187,7 +187,7 @@ public sealed partial class SessionView
 
             double vol0 = hasTrack ? ti.Volume : GetMasterVolume?.Invoke() ?? 1f;
             static string DbText(double v) => v <= 1e-4 ? "−∞" : NotaNum.Db(AudioMath.LinToDb(v), signed: true);
-            var vol = new MiniFader(vol0, 1.5) { Default = 1.0, Text = DbText };
+            var vol = new MiniFader(vol0, Nota.Application.VolumeScale.MaxGain) { VolumeTaper = true, Default = 1.0, Text = DbText };
             var volUndo = new MixGesture(_engine, hasTrack ? MixTarget.Volume(c.TrackId) : MixTarget.Master);
             vol.GestureBegin += volUndo.Begin;
             vol.GestureEnd += volUndo.End;

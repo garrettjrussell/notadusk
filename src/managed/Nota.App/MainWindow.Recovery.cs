@@ -109,6 +109,19 @@ public partial class MainWindow
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
 
+        // A hosted plug-in that crashes is switched off instead of taking Nota down (PluginGuard):
+        // say which, and bring its card up as crashed.
+        var crashWatch = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        crashWatch.Tick += (_, _) =>
+        {
+            string crashed;
+            try { crashed = Nota.Infrastructure.NotaEngine.TakePluginCrashNotice(); }
+            catch { return; }
+            if (crashed.Length == 0 || _vm is null) return;
+            _vm.StatusText = Loc.F("main.plugin_crashed", crashed.Replace("\n", ", "));
+        };
+        crashWatch.Start();
+
         // The last start with custom graphics settings never drew a frame, so this one started on
         // Automatic and put the settings back (spec 121, FR-015). Say so once, and offer the page.
         if (GraphicsStartup.Current?.FellBackFrom is { } failed)

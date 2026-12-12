@@ -44,6 +44,7 @@ class NOTA_PLUGINHOST_API PluginHostImpl final : public dsp::IPluginHost {
     int32_t pendingPluginLoads() const override;
     void setPluginAutoloadScope(bool enabled) override;
     std::string takeFrozenPluginNotice() override;
+    std::string takePluginCrashNotice() override;
     void setAudioWorkgroup(void* workgroup) override;
     void pumpMessageThreadIfNeeded() override;
 

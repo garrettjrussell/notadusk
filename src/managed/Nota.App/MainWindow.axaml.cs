@@ -951,7 +951,7 @@ public partial class MainWindow : Window
     /// written in it (or ⌥-click anywhere) to type the gain, elsewhere to reset to 0 dB.</summary>
     private static MiniFader CreateMasterFader(MainWindowViewModel vm)
     {
-        var fader = new MiniFader((double)vm.Transport.MasterVolume, 1.5) { Default = 1.0, Text = v => NotaNum.GainDb(v) };
+        var fader = new MiniFader((double)vm.Transport.MasterVolume, Nota.Application.VolumeScale.MaxGain) { VolumeTaper = true, Default = 1.0, Text = v => NotaNum.GainDb(v) };
         var undo = new MixGesture(vm.Engine, MixTarget.Master);
         fader.GestureBegin += undo.Begin;
         fader.GestureEnd += undo.End;

@@ -2377,6 +2377,10 @@ NOTA_API void nota_pluginhost_autoload_scope(int32_t on);
 /* The name of the plug-in that was loading when the app last ended — once, then empty. */
 NOTA_API const char* nota_pluginhost_frozen_notice(void);
 
+/* The names of hosted plug-ins that crashed (and were switched off) since the last call,
+ * newline-separated; empty if none. Poll from the UI thread. */
+NOTA_API const char* nota_pluginhost_crash_notice(void);
+
 /* Number of insert effects on the track's device chain. */
 NOTA_API int32_t nota_track_device_count(const NotaEngine* engine, int32_t track_id);
 

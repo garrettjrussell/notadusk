@@ -171,6 +171,7 @@ class NOTA_DSP_API IPluginHost {
     virtual int32_t pendingPluginLoads() const = 0;
     virtual void setPluginAutoloadScope(bool enabled) = 0;
     virtual std::string takeFrozenPluginNotice() = 0;
+    virtual std::string takePluginCrashNotice() { return {}; } // plug-ins that crashed since last asked
     virtual void setAudioWorkgroup(void* workgroup) = 0;
     virtual void pumpMessageThreadIfNeeded() = 0;
 };

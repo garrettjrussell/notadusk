@@ -96,6 +96,10 @@ const char* nota_pluginhost_frozen_notice(void) {
     return nota::c_abi::cacheThreadString(nota::pluginhost::sharedPluginHost().takeFrozenPluginNotice());
 }
 
+const char* nota_pluginhost_crash_notice(void) {
+    return nota::c_abi::cacheThreadString(nota::pluginhost::sharedPluginHost().takePluginCrashNotice());
+}
+
 NotaResult nota_pluginhost_open_test_window(void) {
     return nota::pluginhost::openTestWindow() ? NOTA_OK : NOTA_ERR_UNKNOWN;
 }

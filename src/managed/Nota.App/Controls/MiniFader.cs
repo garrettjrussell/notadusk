@@ -28,6 +28,13 @@ public sealed class MiniFader : Control, IInlineReadout
     private static readonly Typeface Face = NotaFonts.Sans;
 
     public const double BarH = 16, LineW = 2, MinW = 40;
+    private const double ThinH = 12, ThinTrack = 4;
+    private static readonly IBrush ThinFill = NotaPalette.TextSecondary;
+
+    /// <summary>The thin track-header look (notadusk): a 4px rounded bar with a light fill (no
+    /// handle), with the value as a tooltip instead of written in the bar.</summary>
+    public bool Thin { get => _thin; init { _thin = value; if (value) Height = ThinH; } }
+    private readonly bool _thin;
 
     private static Color Mix(Color a, Color b, double t)
         => Color.FromRgb((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
@@ -36,6 +43,12 @@ public sealed class MiniFader : Control, IInlineReadout
     public Func<double, string>? Text { get; init; }
     /// <summary>Double-click target value, or negative to disable reset.</summary>
     public double Default { get; init; } = -1;
+    /// <summary>A volume fader: the bar follows the dB scale (VolumeScale, 0 dB at three quarters)
+    /// instead of running straight from 0 to max.</summary>
+    public bool VolumeTaper { get; init; }
+
+    private double Pos(double v) => VolumeTaper ? Nota.Application.VolumeScale.ToPos(v) : _max > 0 ? v / _max : 0;
+    private double ValueAt(double pos) => VolumeTaper ? Math.Min(_max, Nota.Application.VolumeScale.ToGain(pos)) : pos * _max;
 
     private readonly double _max;
     private double _value;
@@ -51,7 +64,7 @@ public sealed class MiniFader : Control, IInlineReadout
     public double Value
     {
         get => _value;
-        set { _value = Math.Clamp(value, 0, _max); InvalidateVisual(); }
+        set { _value = Math.Clamp(value, 0, _max); InvalidateVisual(); UpdateTip(); }
     }
 
     public MiniFader(double value = 1.0, double max = 1.5)
@@ -100,13 +113,13 @@ public sealed class MiniFader : Control, IInlineReadout
         if (dx == 0) return;
         bool fine = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Meta)) != 0;
         double span = Math.Max(Bounds.Width, MinW);
-        SetValue(_value + dx / (fine ? span * 10 : span) * _max);
+        SetValue(ValueAt(Pos(_value) + dx / (fine ? span * 10 : span)));
     }
 
     // Under the pointer (or in the hand) the control is live and takes the accent; at rest
     // its value is neutral ink — the accent marks a knob or fader only while focused or dragged.
     private bool _hover;
-    protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); _hover = true; InvalidateVisual(); }
+    protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); _hover = true; UpdateTip(); InvalidateVisual(); }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); _hover = false; InvalidateVisual(); }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -125,8 +138,8 @@ public sealed class MiniFader : Control, IInlineReadout
 
     /// <summary>The fader as a typeable value; <paramref name="fmt"/> is its read-out at a value (0..max).</summary>
     internal ValueField EntryField(string name, Func<double, string> fmt)
-        => new(name, () => _value / _max, n => fmt(n * _max), n => SetValue(n * _max),
-            () => GestureBegin?.Invoke(), () => GestureEnd?.Invoke(), Default >= 0 ? Math.Clamp(Default, 0, _max) / _max : null);
+        => new(name, () => Pos(_value), n => fmt(ValueAt(n)), n => SetValue(ValueAt(n)),
+            () => GestureBegin?.Invoke(), () => GestureEnd?.Invoke(), Default >= 0 ? Pos(Math.Clamp(Default, 0, _max)) : null);
 
     private void SetValue(double raw)
     {
@@ -134,6 +147,7 @@ public sealed class MiniFader : Control, IInlineReadout
         if (Math.Abs(v - _value) < 1e-4) return;
         _value = v;
         InvalidateVisual();
+        UpdateTip();
         ValueChanged?.Invoke(_value);
     }
 
@@ -141,8 +155,9 @@ public sealed class MiniFader : Control, IInlineReadout
     {
         double w = Bounds.Width, h = Bounds.Height;
         if (w <= 0 || h <= 0) return;
+        if (_thin) { RenderThin(ctx, w, h); return; }
         double bh = Math.Min(BarH, h), ty = (h - bh) / 2;
-        double frac = _max > 0 ? _value / _max : 0;
+        double frac = Pos(_value);
         double fx = frac * w;
         bool live = _drag || _hover;
         var bar = new RoundedRect(new Rect(0, ty, w, bh), NotaRadius.ValueBarValue);
@@ -161,5 +176,20 @@ public sealed class MiniFader : Control, IInlineReadout
                 _textRect = new Rect(tx, ty, t.Width, bh);
             }
         }
+    }
+    private void UpdateTip()
+    {
+        if (_thin && Text is { } fmt) ToolTip.SetTip(this, fmt(_value));
+    }
+
+    private void RenderThin(DrawingContext ctx, double w, double h)
+    {
+        double left = 0, right = w, cy = h / 2;
+        double cx = left + Pos(_value) * (right - left);
+        bool live = _drag || _hover;
+        var track = new RoundedRect(new Rect(left, cy - ThinTrack / 2, right - left, ThinTrack), ThinTrack / 2);
+        ctx.DrawRectangle(Ground, null, track);
+        if (cx > left + 0.5)
+            ctx.DrawRectangle(live ? LineLive : ThinFill, null, new RoundedRect(new Rect(left, cy - ThinTrack / 2, cx - left, ThinTrack), ThinTrack / 2));
     }
 }

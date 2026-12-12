@@ -41,6 +41,12 @@ void onRtMidiMessage(double, std::vector<unsigned char>* message, void* userData
     (*tag->cb)(tag->source, status & 0xF0, status & 0x0F, (*message)[1] & 0x7F, n > 1 ? (*message)[2] & 0x7F : 0);
 }
 
+// RtMidi throws on a driver error unless an error callback is set, and it reports one from its
+// destructors: closing the port of a device that was unplugged fails (midiInUnprepareHeader on
+// WinMM), and a throw out of ~RtMidiIn ends the app (std::terminate). Every opened port gets
+// this, so a pulled cable just closes the port; the next ports scan drops the device.
+void ignoreRtMidiError(RtMidiError::Type, const std::string&, void*) {}
+
 class RtMidiInputImpl final : public IMidiInput {
   public:
     RtMidiInputImpl() = default;
@@ -77,6 +83,7 @@ class RtMidiInputImpl final : public IMidiInput {
                     continue;
                 }
                 auto port = std::make_unique<RtMidiIn>(RtMidi::UNSPECIFIED, "Nota In");
+                port->setErrorCallback(&ignoreRtMidiError, nullptr);
                 port->openPort(i, "Nota In");
                 port->ignoreTypes(false, true, true);
                 auto tag = std::make_unique<PortTag>();
@@ -121,6 +128,7 @@ class RtMidiOutputImpl final : public IMidiOutput {
         close();
         try {
             auto out = std::make_unique<RtMidiOut>(RtMidi::UNSPECIFIED, "Nota Out");
+            out->setErrorCallback(&ignoreRtMidiError, nullptr);
             for (unsigned int i = 0, n = out->getPortCount(); i < n; ++i) {
                 if (out->getPortName(i) == uid) {
                     out->openPort(i, "Nota Out");

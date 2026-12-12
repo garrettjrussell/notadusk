@@ -252,6 +252,7 @@ public sealed partial class BrowserViewModel : ObservableObject
     {
         _hiddenKeys.Clear();
         foreach (var k in keys) if (!string.IsNullOrEmpty(k)) _hiddenKeys.Add(k);
+        SyncHiddenTag();
         RebuildDeviceTabs();
     }
 
@@ -262,14 +263,19 @@ public sealed partial class BrowserViewModel : ObservableObject
     {
         if (it.LibraryKey.Length == 0) return false;
         bool changed = hidden ? _hiddenKeys.Add(it.LibraryKey) : _hiddenKeys.Remove(it.LibraryKey);
-        if (changed) RebuildDeviceTabs();
+        if (!changed) return false;
+        if ((hidden ? EnsureHiddenTag() : HiddenTag()) is { } tag) _library?.AssignTag(it.LibraryKey, tag.Id, hidden);
+        RebuildDeviceTabs();
+        HiddenDevicesChanged?.Invoke();
         return changed;
     }
 
     private bool PassesHideFilter(BrowserItem node)
     {
-        if (_showHidden) return true;
+        // Built-ins switched off stay off, whether or not hidden devices are shown.
         if (!_showBuiltins && !node.IsPlugin) return false;
+        if (_showHidden) return true;
+        if (_filterMode == BrowserFilter.Tag && HiddenTag() is { } ht && ht.Id == _filterTagId) return true;   // the Hidden tag's own list
         return !IsHidden(node);
     }
 
@@ -337,10 +343,67 @@ public sealed partial class BrowserViewModel : ObservableObject
         Rebuild();
     }
 
+    // The Hidden tag (notadusk): every hidden device carries it, so picking the tag in the
+    // filter lists exactly the hidden ones (to look through them, unhide or uninstall). It
+    // mirrors the hidden set both ways: hiding adds it, and ticking / unticking it hides /
+    // unhides the device.
+    public const string HiddenTagTitle = "Hidden";
+    private const string HiddenTagColor = "#8A8F98";
+
+    /// <summary>Raised after a device is hidden or unhidden (so the view saves the set).</summary>
+    public event Action? HiddenDevicesChanged;
+
+    public BrowserTag? HiddenTag()
+        => _library?.Tags.FirstOrDefault(t => string.Equals(t.Title, HiddenTagTitle, StringComparison.OrdinalIgnoreCase));
+
+    private BrowserTag? EnsureHiddenTag() => HiddenTag() ?? _library?.CreateTag(HiddenTagTitle, HiddenTagColor);
+
+    // On load: the tag on exactly the hidden devices (created once there are any).
+    private void SyncHiddenTag()
+    {
+        if (_library is null) return;
+        var tag = _hiddenKeys.Count > 0 ? EnsureHiddenTag() : HiddenTag();
+        if (tag is null) return;
+        foreach (var k in _hiddenKeys)
+            if (!_library.TagIdsFor(k).Contains(tag.Id)) _library.AssignTag(k, tag.Id, true);
+    }
+
     // --- favorites / tags (library metadata) --------------------------------
 
     /// <summary>All user tags (empty if no library service).</summary>
     public IReadOnlyList<BrowserTag> Tags => _library?.Tags ?? Array.Empty<BrowserTag>();
+
+    /// <summary>The tags a device tab offers (notadusk): the ones carried by a device on that
+    /// tab (0 Instruments, 1 Audio effects, 2 MIDI effects), so instrument tags and plug-in tags
+    /// stay apart, plus tags no device carries yet (so a new tag can be found anywhere).</summary>
+    public IReadOnlyList<BrowserTag> TagsOn(int tab)
+    {
+        if (_library is null) return Array.Empty<BrowserTag>();
+        var all = _library.Tags;
+        var here = new HashSet<string>(StringComparer.Ordinal);
+        var anywhere = new HashSet<string>(StringComparer.Ordinal);
+        for (int t = 0; t < 3; t++)
+        {
+            var tree = t == 2 ? _midiTree : t == 1 ? _fxTree : _instrTree;
+            foreach (var node in tree)
+            {
+                if (node.LibraryKey.Length == 0) continue;
+                foreach (var id in _library.TagIdsFor(node.LibraryKey))
+                {
+                    anywhere.Add(id);
+                    if (t == tab) here.Add(id);
+                }
+            }
+        }
+        return all.Where(tag => here.Contains(tag.Id) || !anywhere.Contains(tag.Id)).ToList();
+    }
+
+    /// <summary>Drops a tag filter the tab doesn't offer (on switching tabs).</summary>
+    public void ClearTagFilterUnlessOn(int tab)
+    {
+        if (_filterMode != BrowserFilter.Tag || TagsOn(tab).Any(t => t.Id == _filterTagId)) return;
+        SetLibraryFilter(BrowserFilter.None);
+    }
 
     public BrowserFilter FilterMode => _filterMode;
     public string FilterTagId => _filterTagId;
@@ -360,10 +423,77 @@ public sealed partial class BrowserViewModel : ObservableObject
     }
 
     public void ToggleFavorite(BrowserItem it) { if (it.LibraryKey.Length > 0) _library?.SetFavorite(it.LibraryKey, !IsFavorite(it)); }
-    public void AssignTag(BrowserItem it, string tagId, bool on) { if (it.LibraryKey.Length > 0) _library?.AssignTag(it.LibraryKey, tagId, on); }
+    public void AssignTag(BrowserItem it, string tagId, bool on)
+    {
+        if (it.LibraryKey.Length == 0) return;
+        if (HiddenTag() is { } ht && ht.Id == tagId) { if (!SetHidden(it, on)) _library?.AssignTag(it.LibraryKey, tagId, on); return; }
+        _library?.AssignTag(it.LibraryKey, tagId, on);
+    }
     public BrowserTag? CreateTag(string title, string color) => _library?.CreateTag(title, color);
     public void UpdateTag(string id, string title, string color) => _library?.UpdateTag(id, title, color);
     public void DeleteTag(string id) => _library?.DeleteTag(id);
+
+    // The tag editor's swatches, less the Hidden tag's grey: one per top-level folder, in turn.
+    private static readonly string[] ImportColors =
+        { "#C8A24B", "#E0554E", "#E08A3C", "#E0C24E", "#6FB86F", "#4EA6C8", "#5A7DE0", "#9A6FE0", "#D06FB0" };
+
+    /// <summary>What <see cref="ImportFolderTags"/> did.</summary>
+    public readonly record struct FolderImport(int Plugins, int TagsCreated, int TagsUsed);
+
+    /// <summary>Tags the installed plug-ins from another app's folders (Studio Pro): each folder
+    /// becomes a tag named after it, and a plug-in in a subfolder gets its parent folders' tags
+    /// too. Tags with the same name are reused; nothing is untagged, so it can be run again.</summary>
+    public FolderImport ImportFolderTags(IReadOnlyList<StudioProFolders.Entry> entries)
+    {
+        if (_library is null || entries.Count == 0) return default;
+        // Installed plug-in rows by (VST2?, unique ID): the ID is the last part of a plug-in's ID.
+        var rows = new Dictionary<(bool, string), List<BrowserItem>>();
+        foreach (var it in _instrTree.Concat(_fxTree))
+        {
+            if (!it.IsPlugin || it.PluginId.Length == 0 || it.LibraryKey.Length == 0) continue;
+            bool vst2 = it.Format is "VST2" or "VST";
+            if (!vst2 && it.Format != "VST3") continue;
+            var uid = it.PluginId[(it.PluginId.LastIndexOf('-') + 1)..].ToLowerInvariant().TrimStart('0');
+            var key = (vst2, uid.Length == 0 ? "0" : uid);
+            if (!rows.TryGetValue(key, out var list)) rows[key] = list = new List<BrowserItem>();
+            list.Add(it);
+        }
+
+        var byTitle = new Dictionary<string, BrowserTag>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in _library.Tags) byTitle.TryAdd(t.Title, t);
+        var topColor = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var tagged = new HashSet<string>();
+        var used = new HashSet<string>();
+        int created = 0;
+        using (_library.DeferSave())
+        {
+            // Folders in their sorted order, so the chips come out as Studio Pro lists them.
+            foreach (var e in entries.OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!rows.TryGetValue((e.IsVst2, e.Uid), out var items)) continue;
+                foreach (var path in StudioProFolders.WithParents(e.Path))
+                {
+                    var title = StudioProFolders.TagTitle(path);
+                    if (title.Length == 0) continue;
+                    if (!byTitle.TryGetValue(title, out var tag))
+                    {
+                        var top = path.Split('/')[0];
+                        if (!topColor.TryGetValue(top, out var color))
+                            topColor[top] = color = ImportColors[topColor.Count % ImportColors.Length];
+                        tag = byTitle[title] = _library.CreateTag(title, color);
+                        created++;
+                    }
+                    used.Add(tag.Id);
+                    foreach (var it in items)
+                    {
+                        _library.AssignTag(it.LibraryKey, tag.Id, true);
+                        tagged.Add(it.LibraryKey);
+                    }
+                }
+            }
+        }
+        return new FolderImport(tagged.Count, created, used.Count);
+    }
 
     /// <summary>Sets the active header filter for the device tabs and refreshes them.</summary>
     public void SetLibraryFilter(BrowserFilter mode, string tagId = "")
@@ -691,7 +821,8 @@ public sealed partial class BrowserViewModel : ObservableObject
                     collapsed = _collapsedSections.Contains(key);
                     dst.Add(new BrowserItem
                     {
-                        Name = node.IsPlugin ? Loc.T("browser.plug_ins_caps") : Loc.T("browser.built_in_caps"),
+                        // On the Instruments tab the plug-in section reads "Instruments" (notadusk).
+                        Name = node.IsPlugin ? Loc.T(tab == 0 ? "browser.instruments_caps" : "browser.plug_ins_caps") : Loc.T("browser.built_in_caps"),
                         Kind = BrowserItemKind.Group,
                         Path = key,
                         IsExpanded = !collapsed,

@@ -805,7 +805,7 @@ public sealed class ProjectService
         // is a pre-v21 project: Balance, so the mix sounds as it was saved.
         engine.SetPanLaw(ParsePanLaw(doc.Mixer?.PanLaw, warnings), checkpoint: false);
         // The Cue level (specs/089): a listening level, not part of the mix — no undo step.
-        engine.CueVolume = doc.Mixer?.CueVolume is float cv && float.IsFinite(cv) ? Math.Clamp(cv, 0f, 2f) : 1f;
+        engine.CueVolume = doc.Mixer?.CueVolume is float cv && float.IsFinite(cv) ? Math.Clamp(cv, 0f, (float)VolumeScale.MaxGain) : 1f;
 
         // Arrangement sections (specs/016), also a baseline. A file from before they moved into
         // the project keeps them in the bundle's sidecar.

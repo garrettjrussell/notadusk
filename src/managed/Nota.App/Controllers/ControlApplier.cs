@@ -17,7 +17,11 @@ namespace Nota.App.Controllers;
 
 public sealed class ControlApplier(IAudioEngine engine)
 {
-    public const float VolumeMax = 1.5f;   // track/master fader travel (matches VFader.Max)
+    // Track / master / Cue faders: a hardware fader or knob follows the same dB scale as the
+    // on-screen ones (VolumeScale): 0 dB at three quarters, +15 dB at the top.
+    private static float VolGain(double pos) => (float)Nota.Application.VolumeScale.ToGain(pos);
+    private static double VolPos(double gain) => Nota.Application.VolumeScale.ToPos(gain);
+    public static readonly float VolumeMax = (float)Nota.Application.VolumeScale.MaxGain;
     public const float RackGainMax = 2.0f; // rack out / chain gain travel (matches the rack faders)
 
     private static readonly TimeSpan MixPause = TimeSpan.FromSeconds(1);
@@ -119,13 +123,13 @@ public sealed class ControlApplier(IAudioEngine engine)
                 break;
             }
             case MidiTargetKind.TrackVolume:
-                MixTouch(MixTarget.Volume(t.TrackId), () => engine.SetTrackVolume(t.TrackId, (float)(outv * VolumeMax)));
+                MixTouch(MixTarget.Volume(t.TrackId), () => engine.SetTrackVolume(t.TrackId, VolGain(outv)));
                 break;
             case MidiTargetKind.MasterVolume:
-                MixTouch(MixTarget.Master, () => engine.SetMasterVolume((float)(outv * VolumeMax)));
+                MixTouch(MixTarget.Master, () => engine.SetMasterVolume(VolGain(outv)));
                 break;
             case MidiTargetKind.CueVolume: // a listening level: no undo step (specs/089)
-                engine.CueVolume = (float)(outv * VolumeMax); // the Cue fader's travel
+                engine.CueVolume = VolGain(outv); // the Cue fader's travel
                 break;
             case MidiTargetKind.TrackPan:
                 MixTouch(MixTarget.Pan(t.TrackId), () => engine.SetTrackPan(t.TrackId, (float)(outv * 2.0 - 1.0)));
@@ -185,13 +189,13 @@ public sealed class ControlApplier(IAudioEngine engine)
                 return Span(engine.MidiEffectGetParam(t.TrackId, t.DeviceIndex, t.ParamIndex),
                     engine.MidiEffectParamMin(t.TrackId, t.DeviceIndex, t.ParamIndex), engine.MidiEffectParamMax(t.TrackId, t.DeviceIndex, t.ParamIndex));
             case MidiTargetKind.TrackVolume:
-                return TrackInfo(t.TrackId) is { } vi ? Math.Clamp(vi.Volume / VolumeMax, 0, 1) : null;
+                return TrackInfo(t.TrackId) is { } vi ? VolPos(vi.Volume) : null;
             case MidiTargetKind.TrackPan:
                 return TrackInfo(t.TrackId) is { } pi ? Math.Clamp((pi.Pan + 1) / 2, 0, 1) : null;
             case MidiTargetKind.MasterVolume:
-                return Math.Clamp(engine.MasterVolume / VolumeMax, 0, 1);
+                return VolPos(engine.MasterVolume);
             case MidiTargetKind.CueVolume:
-                return Math.Clamp(engine.CueVolume / VolumeMax, 0, 1);
+                return VolPos(engine.CueVolume);
             case MidiTargetKind.TrackSend:
                 return Math.Clamp(engine.GetTrackSend(t.TrackId, t.ParamIndex), 0, 1);
             case MidiTargetKind.RackChainDeviceParam:

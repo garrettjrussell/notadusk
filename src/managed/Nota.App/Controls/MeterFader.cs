@@ -22,7 +22,7 @@ namespace Nota.App;
 
 internal sealed class MeterFader : Control
 {
-    public const double Max = 1.5;
+    public static readonly double Max = Nota.Application.VolumeScale.MaxGain;   // on this meter scale it tops out at +6 dB
     private const double ScaleW = 14, ChannelW = 18, ChannelGap = 3, GutterW = 11, HandleW = 9, HandleH = 10;
     /// <summary>The control's natural width: scale · two channels · handle gutter.</summary>
     public const double NaturalWidth = ScaleW + 1 + ChannelW * 2 + ChannelGap + GutterW;

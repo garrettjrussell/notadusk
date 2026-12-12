@@ -17,6 +17,12 @@ public sealed class BrowserTag
     public required string Color { get; set; }
 }
 
+internal sealed class NoDefer : IDisposable
+{
+    public static readonly NoDefer Instance = new();
+    public void Dispose() { }
+}
+
 public interface IBrowserLibrary
 {
     /// <summary>All tags in creation order.</summary>
@@ -35,6 +41,10 @@ public interface IBrowserLibrary
     void DeleteTag(string id);
 
     void Save();
+
+    /// <summary>Holds every save (and Changed) until the returned handle is disposed, then
+    /// saves once: for changes made in bulk, such as importing tags.</summary>
+    IDisposable DeferSave() => NoDefer.Instance;
 
     /// <summary>Fired after any mutation persists, so views can refresh markers/chips.</summary>
     event Action? Changed;

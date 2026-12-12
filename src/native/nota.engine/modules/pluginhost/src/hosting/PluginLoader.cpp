@@ -3,6 +3,8 @@
 
 #include "hosting/PluginLoader.h"
 
+#include "hosting/PluginGuard.h"
+
 #include "nota/core/ConfigFile.h"
 #include "nota/core/Utf8Path.h"
 #include "nota/dsp/PluginContracts.h"
@@ -286,6 +288,7 @@ void PluginLoader::finishOne(const std::shared_ptr<LoadTicket>& t, Serviced& s) 
 
 PluginLoader::Serviced PluginLoader::service() {
     Serviced s;
+    serviceCrashGuards();
     std::vector<std::shared_ptr<LoadTicket>> ready;
     std::vector<std::shared_ptr<LoadTicket>> behind;
     std::shared_ptr<LoadTicket> current;
@@ -387,6 +390,14 @@ void PluginLoader::act(const std::shared_ptr<LoadTicket>& t, LoadAction a) {
         break;
     }
     }
+}
+
+void PluginLoader::reload(const std::shared_ptr<LoadTicket>& t) {
+    if (!t || t->state_ != LoadState::Loaded) return;
+    t->state_ = LoadState::Failed;
+    t->reported_ = LoadState::Failed;
+    t->reason_ = LoadReason::Crashed;
+    act(t, LoadAction::TryAgain);
 }
 
 void PluginLoader::cancel(const std::shared_ptr<LoadTicket>& t) {

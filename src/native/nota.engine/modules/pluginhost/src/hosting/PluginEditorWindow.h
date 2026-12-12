@@ -90,6 +90,8 @@ struct EditorHost {
 
     void open(IHostedPluginInstance& p);
     void close();
+    // The plug-in crashed: hide the window and let it go without destroying it.
+    void abandon();
     // Open and on screen: a minimised editor (its own minimise button) counts as closed, so the
     // track's instrument key doesn't stay lit for a window nobody can see.
     bool isOpen() const noexcept;

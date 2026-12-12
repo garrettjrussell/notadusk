@@ -93,9 +93,10 @@ set(NOTA_PLUGINHOST_SOURCES
     src/hosting/PluginLoader.cpp
     src/hosting/PluginInstrument.cpp
     src/hosting/PluginEffect.cpp
+    src/hosting/PluginGuard.cpp
 )
 if(WIN32)
-    list(APPEND NOTA_PLUGINHOST_SOURCES src/hosting/PluginEditorWindow_win.cpp)
+    list(APPEND NOTA_PLUGINHOST_SOURCES src/hosting/PluginEditorWindow_win.cpp src/hosting/PluginGuard_win.cpp)
 endif()
 if(APPLE)
     list(APPEND NOTA_PLUGINHOST_SOURCES
@@ -142,6 +143,9 @@ target_link_libraries(nota_pluginhost
         nota_pluginhost_juce
         nota_pluginhost_vst2
 )
+if(WIN32)
+    target_link_libraries(nota_pluginhost PRIVATE comctl32) # SetWindowSubclass (PluginGuard_win.cpp)
+endif()
 if(APPLE)
     target_link_libraries(nota_pluginhost PRIVATE
         "-framework CoreAudioKit"

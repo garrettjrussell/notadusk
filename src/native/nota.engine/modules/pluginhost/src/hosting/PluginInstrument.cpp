@@ -5,6 +5,7 @@
 
 #include "hosting/PluginCommon.h"
 #include "hosting/PluginEditorWindow.h"
+#include "hosting/PluginGuard.h"
 #include "hosting/PluginLoader.h"
 #include "nota/dsp/EditorPreview.h"
 #include "nota/dsp/Instrument.h"
@@ -58,6 +59,10 @@ PluginInstrument::PluginInstrument(const dsp::PluginDescriptor& desc, double sr,
                             std::vector<uint8_t> jpeg) { editorPreview = dsp::EditorPreview::make(std::move(jpeg)); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
     if (desc.name.empty() && desc.identifier.empty()) return;
+    startLoad();
+}
+
+void PluginInstrument::startLoad() {
     load_ = PluginLoader::instance().request(desc_, *registry_, [this](std::string& error) {
         auto inst = createHostedPluginInstance(*registry_, desc_, sr_, HostedProcessBuffer::framesPerCall, &error);
         return inst != nullptr && attach(std::move(inst));
@@ -65,13 +70,19 @@ PluginInstrument::PluginInstrument(const dsp::PluginDescriptor& desc, double sr,
 }
 
 PluginInstrument::~PluginInstrument() {
+    crashHook_.reset();
+    if (crashed()) editor_.abandon(); // its window is never torn down (that runs the plug-in's code)
     if (load_) PluginLoader::instance().cancel(load_);
     if (plugin_) plugin_->setListener(nullptr);
 }
 
 bool PluginInstrument::attach(std::unique_ptr<IHostedPluginInstance> p) {
-    if (!p || plugin_) return false;
-    plugin_ = std::move(p);
+    if (!p || (plugin_ && !plugin_->hasCrashed())) return false;
+    // A crashed instance is let go, never destroyed: the audio thread may still be on it, and its
+    // destructor would run on broken state. swap() never leaves plugin_ empty in between.
+    plugin_.swap(p);
+    (void)p.release();
+    if (auto s = crashStateOf(*plugin_)) crashHook_ = onCrashOnUiThread(s, [this] { editor_.abandon(); });
     name_ = plugin_->name();
     prepare(sr_);
     if (!pendingState_.empty()) {
@@ -86,18 +97,25 @@ bool PluginInstrument::attach(std::unique_ptr<IHostedPluginInstance> p) {
 }
 
 int32_t PluginInstrument::pluginLoadState() const {
+    if (crashed()) return static_cast<int32_t>(LoadState::Failed);
     return load_ ? static_cast<int32_t>(load_->state()) : 0;
 }
 
 int32_t PluginInstrument::pluginLoadReasonCode() const {
+    if (crashed()) return static_cast<int32_t>(LoadReason::Crashed);
     return load_ ? static_cast<int32_t>(load_->reason()) : 0;
 }
 
 std::string PluginInstrument::pluginLoadReasonArg() const {
+    if (crashed()) return name_;
     return load_ ? load_->reasonArg() : std::string{};
 }
 
 void PluginInstrument::pluginLoadAction(int32_t action) {
+    if (crashed()) {
+        if (static_cast<LoadAction>(action) == LoadAction::TryAgain) reloadAfterCrash();
+        return;
+    }
     if (load_) PluginLoader::instance().act(load_, static_cast<LoadAction>(action));
 }
 
@@ -187,7 +205,7 @@ void PluginInstrument::controller(int32_t ctl, float value) {
 }
 
 void PluginInstrument::render(float* out, int32_t frames) {
-    if (!live_.load(std::memory_order_acquire)) {
+    if (!live_.load(std::memory_order_acquire) || plugin_->hasCrashed()) {
         for (GuiNote g; guiNotes_.pop(g);) {}
         pending_.clear();
         return;
@@ -253,7 +271,18 @@ bool PluginInstrument::renderPiece(float* out, int32_t frames, const std::vector
 }
 
 void PluginInstrument::openEditor() {
-    if (plugin_) editor_.open(*plugin_);
+    if (plugin_ && !plugin_->hasCrashed()) editor_.open(*plugin_);
+}
+
+// Loads the plug-in again with the settings it last had; the crashed instance stays as it is.
+void PluginInstrument::reloadAfterCrash() {
+    editor_.abandon();
+    live_.store(false, std::memory_order_release);
+    pendingState_ = plugin_->getState();
+    if (desc_.name.empty() || desc_.identifier.empty()) desc_ = catalogDescriptionOf(catalog_.lock(), *plugin_);
+    if (load_) PluginLoader::instance().reload(load_);
+    else
+        startLoad();
 }
 
 void PluginInstrument::closeEditor() {

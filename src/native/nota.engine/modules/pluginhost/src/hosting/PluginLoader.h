@@ -44,6 +44,7 @@ enum class LoadReason : int32_t {
     FrozeNota = 5,
     Failed = 6,
     Removed = 7,
+    Crashed = 8,
 };
 
 class PluginLoader;
@@ -94,6 +95,8 @@ class PluginLoader {
     int32_t pending() const;
     void act(const std::shared_ptr<LoadTicket>& t, LoadAction a);
     void cancel(const std::shared_ptr<LoadTicket>& t);
+    // Loads a loaded ticket's plug-in again (it crashed and was let go).
+    void reload(const std::shared_ptr<LoadTicket>& t);
 
     void setAutoloadScope(bool on) { autoloadScope_ += on ? 1 : (autoloadScope_ > 0 ? -1 : 0); }
     std::string takeFrozenNotice();

@@ -9,11 +9,14 @@ using Avalonia.Media;
 
 namespace Nota.App;
 
-/// <summary>Thin vertical fader (0..1.5) with drag + automation-write gestures.
+/// <summary>Thin vertical volume fader (0 .. +15 dB on the VolumeScale dB taper) with drag + automation-write gestures.
 /// Extracted from MixerView (R2-3); self-contained.</summary>
 internal sealed class VFader : Control
 {
-    private const double CapH = 14, Max = 1.5;
+    private const double CapH = 14;
+    private static readonly double Max = Nota.Application.VolumeScale.MaxGain;
+    private static double Pos(double v) => Nota.Application.VolumeScale.ToPos(v);
+    private static double ValueAt(double pos) => Math.Min(Max, Nota.Application.VolumeScale.ToGain(pos));
     private static readonly IBrush Track = NotaPalette.BgSunken;
     private static readonly IBrush Cap = NotaPalette.SurfaceHover;
     private static readonly IPen CapBorder = new Pen(NotaPalette.TextDisabled, 1);
@@ -32,10 +35,10 @@ internal sealed class VFader : Control
     public void SetValueExternal(double v) { _value = Math.Clamp(v, 0, Max); InvalidateVisual(); }
 
     /// <summary>The fader as a typeable value; <paramref name="fmt"/> is its read-out at a value
-    /// (0..1.5), <paramref name="def"/> the value a double-click restores.</summary>
+    /// (a linear gain), <paramref name="def"/> the value a double-click restores.</summary>
     internal ValueField EntryField(string name, Func<double, string> fmt, double? def)
-        => new(name, () => _value / Max, n => fmt(n * Max), n => Set(n * Max),
-            () => GestureBegin?.Invoke(), () => GestureEnd?.Invoke(), def is { } d ? Math.Clamp(d, 0, Max) / Max : null);
+        => new(name, () => Pos(_value), n => fmt(ValueAt(n)), n => Set(ValueAt(n)),
+            () => GestureBegin?.Invoke(), () => GestureEnd?.Invoke(), def is { } d ? Pos(Math.Clamp(d, 0, Max)) : null);
 
     private void Set(double v)
     {
@@ -50,7 +53,7 @@ internal sealed class VFader : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        _drag = true; _startY = e.GetPosition(this).Y; _startV = _value;
+        _drag = true; _startY = e.GetPosition(this).Y; _startV = Pos(_value);
         e.Pointer.Capture(this); GestureBegin?.Invoke(); e.Handled = true;
     }
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -58,7 +61,7 @@ internal sealed class VFader : Control
         if (!_drag) return;
         double h = Bounds.Height - CapH; if (h <= 0) return;
         bool fine = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Meta)) != 0;
-        Set(_startV + (_startY - e.GetPosition(this).Y) / h * Max / (fine ? 10 : 1));
+        Set(ValueAt(_startV + (_startY - e.GetPosition(this).Y) / h / (fine ? 10 : 1)));
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e) { if (_drag) GestureEnd?.Invoke(); _drag = false; e.Pointer.Capture(null); }
 
@@ -70,7 +73,7 @@ internal sealed class VFader : Control
     {
         double w = Bounds.Width, h = Bounds.Height, cx = w / 2;
         ctx.DrawRectangle(Track, null, new Rect(cx - 2, 0, 4, h), NotaRadius.FineValue, NotaRadius.FineValue);
-        double frac = _value / Max;
+        double frac = Pos(_value);
         double capY = (h - CapH) * (1 - frac);
         var cap = new Rect(cx - 13, capY, 26, CapH);
         ctx.DrawRectangle(Cap, CapBorder, cap, NotaRadius.ValueBarValue, NotaRadius.ValueBarValue);

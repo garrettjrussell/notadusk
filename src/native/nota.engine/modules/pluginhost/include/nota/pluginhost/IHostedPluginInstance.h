@@ -90,6 +90,14 @@ class NOTA_PLUGINHOST_API IHostedPluginInstance {
     virtual void idleEditor() = 0;
     virtual void updateAudioWorkgroup(void* osWorkgroup) { (void)osWorkgroup; }
 
+    /// Crash protection (hosting/PluginGuard.h): true once the plug-in faulted; Nota then never
+    /// calls into it again. callGuarded runs fn(ctx) under the same guard (false if it faulted).
+    [[nodiscard]] virtual bool hasCrashed() const noexcept { return false; }
+    virtual bool callGuarded(void (*fn)(void*), void* ctx) {
+        fn(ctx);
+        return true;
+    }
+
     /// Optional internal hook for JUCE-backed instances; returns nullptr for non-JUCE backends.
     [[nodiscard]] virtual void* nativeJuceInstance() { return nullptr; }
 };

@@ -2601,9 +2601,9 @@ public sealed partial class ArrangementView : UserControl
             picker = isAudioTrack ? BuildInputCombo(t.Id, monitor) : BuildMidiSourceCombo(t.Id);
         else monitor?.SetSource(_engine?.GetTrackRecordInput(t.Id) ?? 0);
 
-        // Volume: the value bar with its value written inside. Double-click resets to 0 dB.
+        // Volume: a thin fader, its dB value as a tooltip. Double-click resets to 0 dB.
         int volTrackId = t.Id;   // M9-C: record volume moves while playing
-        var fader = new MiniFader(t.Volume) { VerticalAlignment = VerticalAlignment.Center, Default = 1.0, Text = VolumeDbText };
+        var fader = new MiniFader(t.Volume, Nota.Application.VolumeScale.MaxGain) { VolumeTaper = true, Thin = true, VerticalAlignment = VerticalAlignment.Center, Default = 1.0, Text = VolumeDbText };
         // One undo step per drag / reset (specs/009): opened before the automation write so a
         // recorded lane and the value undo together, closed after it.
         var volUndo = _engine is { } ve ? new MixGesture(ve, MixTarget.Volume(volTrackId)) : null;
@@ -3562,7 +3562,7 @@ public sealed partial class ArrangementView : UserControl
             Margin = new Thickness(6, 0, 0, 0),
         };
         db = dbText;
-        fader = new MiniFader(volume) { VerticalAlignment = VerticalAlignment.Center, Default = 1.0, Text = VolumeDbText };
+        fader = new MiniFader(volume, Nota.Application.VolumeScale.MaxGain) { VolumeTaper = true, Thin = true, VerticalAlignment = VerticalAlignment.Center, Default = 1.0, Text = VolumeDbText };
         // One undo step per drag / reset (specs/009): the master row targets the master volume.
         var undo = _engine is { } ue ? new MixGesture(ue, masterSpine ? MixTarget.Master : MixTarget.Volume(trackId)) : null;
         fader.GestureBegin += () => undo?.Begin();

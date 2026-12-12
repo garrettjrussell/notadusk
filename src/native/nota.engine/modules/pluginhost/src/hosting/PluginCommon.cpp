@@ -3,6 +3,8 @@
 
 #include "hosting/PluginCommon.h"
 
+#include "hosting/PluginGuard.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -204,7 +206,15 @@ std::unique_ptr<IHostedPluginInstance> createHostedPluginInstance(PluginHostBack
         if (error != nullptr) *error = "no plugin host backend registered for format '" + desc.formatName + "'";
         return nullptr;
     }
-    return backend->createInstance(desc, sr, maxBlock, error);
+    // The plug-in's constructor is its code too: a fault there fails the load instead of Nota.
+    auto state = crashStateFor(desc);
+    std::unique_ptr<IHostedPluginInstance> inst;
+    if (!guardedCall(*state, [&] { inst = backend->createInstance(desc, sr, maxBlock, error); })) {
+        if (error != nullptr) *error = "the plug-in crashed while loading";
+        (void)inst.release();
+        return nullptr;
+    }
+    return guardInstance(std::move(inst), std::move(state));
 }
 
 } // namespace nota::pluginhost::detail
