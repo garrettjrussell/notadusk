@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -60,6 +61,10 @@ class NOTA_PLUGINSCANNER_API PluginCatalogImpl final : public dsp::IPluginCatalo
 
     void markFailed(const std::string& formatId, const std::string& candidateId);
     void forgetFailed(const std::string& candidateId);
+    /// The remembered failures and their file stamps, for restoreFailed.
+    std::map<std::string, int64_t> failedSnapshot() const;
+    /// Puts back the failures in `before` that aren't in `finished` (a stopped retry scan).
+    void restoreFailed(const std::map<std::string, int64_t>& before, const std::set<std::string>& finished);
 
     // Persistence (message/background threads only, never audio RT)
     void loadOnce();

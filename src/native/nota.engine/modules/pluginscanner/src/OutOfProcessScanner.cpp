@@ -10,6 +10,7 @@
 #include "nota/pluginscanner/wire/ScanWireCodec.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -60,6 +61,10 @@ namespace {
 
 using Outcome = OutOfProcessScanner::Outcome;
 using Clock = std::chrono::steady_clock;
+
+bool isCancelled(const std::atomic<bool>* cancel) noexcept {
+    return cancel != nullptr && cancel->load(std::memory_order_acquire);
+}
 
 struct Run {
     Outcome outcome = Outcome::StartFailed;
@@ -125,7 +130,8 @@ void drainWinPipe(std::shared_ptr<WinProbe> p) {
     }
 }
 
-Run runWorker(const std::string& worker, const std::string& format, const std::string& id, int timeoutMs) {
+Run runWorker(const std::string& worker, const std::string& format, const std::string& id, int timeoutMs,
+    const std::atomic<bool>* cancel) {
     Run run;
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -179,8 +185,15 @@ Run runWorker(const std::string& worker, const std::string& format, const std::s
     {
         const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
         std::unique_lock<std::mutex> lock(probe->m);
-        probe->cv.wait_until(lock, deadline, [&] { return probe->answered || probe->drained; });
-        run.outcome = probe->answered ? Outcome::Ok : probe->drained ? Outcome::NoAnswer : Outcome::Timeout;
+        const auto finished = [&] { return probe->answered || probe->drained; };
+        // In short waits, so a cancel is noticed while the worker is still busy.
+        while (!finished() && !isCancelled(cancel) && Clock::now() < deadline) {
+            probe->cv.wait_until(lock, std::min(deadline, Clock::now() + std::chrono::milliseconds(100)), finished);
+        }
+        run.outcome = probe->answered       ? Outcome::Ok
+                      : probe->drained      ? Outcome::NoAnswer
+                      : isCancelled(cancel) ? Outcome::Cancelled
+                                            : Outcome::Timeout;
         run.output = probe->output;
     }
 
@@ -229,7 +242,8 @@ bool reaped(pid_t pid, int& status, bool& known) {
     }
 }
 
-Run runWorker(const std::string& worker, const std::string& format, const std::string& id, int timeoutMs) {
+Run runWorker(const std::string& worker, const std::string& format, const std::string& id, int timeoutMs,
+    const std::atomic<bool>* cancel) {
     Run run;
     int fds[2] = {-1, -1};
     pid_t pid = 0;
@@ -284,6 +298,10 @@ Run runWorker(const std::string& worker, const std::string& format, const std::s
     bool eof = false;
     char buf[4096];
     for (;;) {
+        if (isCancelled(cancel)) {
+            run.outcome = Outcome::Cancelled;
+            break;
+        }
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
         if (left <= 0) {
             run.outcome = Outcome::Timeout;
@@ -348,12 +366,13 @@ bool OutOfProcessScanner::workerAvailable() const noexcept {
     return std::filesystem::is_regular_file(core::utf8ToPath(workerPath_), ec);
 }
 
-std::vector<dsp::PluginDescriptor> OutOfProcessScanner::scanDescriptions(
-    std::string_view formatId, std::string_view candidateId, Outcome* outcome, std::string* detail) const noexcept {
+std::vector<dsp::PluginDescriptor> OutOfProcessScanner::scanDescriptions(std::string_view formatId,
+    std::string_view candidateId, Outcome* outcome, std::string* detail,
+    const std::atomic<bool>* cancel) const noexcept {
     std::vector<dsp::PluginDescriptor> out;
     Run run;
     try {
-        run = runWorker(workerPath_, std::string(formatId), std::string(candidateId), timeoutMs_);
+        run = runWorker(workerPath_, std::string(formatId), std::string(candidateId), timeoutMs_, cancel);
         if (run.outcome == Outcome::Ok) {
             (void)decodeScanResults(run.output, out);
         } else {

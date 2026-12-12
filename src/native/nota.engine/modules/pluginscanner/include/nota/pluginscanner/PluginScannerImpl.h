@@ -11,11 +11,13 @@
 #include "nota/pluginscanner/PluginFormatRegistry.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nota::pluginscanner {
 
@@ -42,6 +44,8 @@ class NOTA_PLUGINSCANNER_API PluginScannerImpl final : public dsp::IPluginScanne
 
     dsp::PluginScanProgress progress() const override;
     std::string currentPlugin() const;
+    /// What the running (or last) scan is doing, as text: see nota_pluginhost_scan_activity.
+    std::string activity(int32_t fromResult) const;
     bool isScanning() const override;
     void stopScan() override;
 
@@ -60,6 +64,19 @@ class NOTA_PLUGINSCANNER_API PluginScannerImpl final : public dsp::IPluginScanne
 
     mutable std::mutex currentMutex_;
     std::string current_;
+
+    struct ActiveProbe {
+        int32_t id = 0;
+        std::string formatId;
+        std::string name;
+        bool retry = false;
+        std::chrono::steady_clock::time_point started;
+    };
+    // The plug-ins being probed now and one line per finished one. Guarded by currentMutex_.
+    std::vector<ActiveProbe> active_;
+    std::vector<std::string> results_;
+    int32_t nextProbeId_ = 0;
+    int32_t scanSerial_ = 0;
 };
 
 } // namespace nota::pluginscanner

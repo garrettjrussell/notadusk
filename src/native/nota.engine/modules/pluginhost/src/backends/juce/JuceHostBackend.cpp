@@ -403,7 +403,7 @@ class JuceHostBackend final : public IPluginHostBackend {
     }
 
     bool preloadBinary(const dsp::PluginDescriptor& plugin, std::string& error) const override {
-        if (desc_.id == "VST3") { return core::DynamicModule::preload(plugin.fileOrIdentifier, true, error); }
+        if (desc_.id == "VST3") { return core::DynamicModule::warm(plugin.fileOrIdentifier, true, error); }
 #if defined(__APPLE__)
         if (desc_.id == "AudioUnit") { return mac::preloadAudioUnitComponent(plugin.fileOrIdentifier, error); }
 #endif
@@ -417,6 +417,14 @@ class JuceHostBackend final : public IPluginHostBackend {
             if (error != nullptr) *error = "invalid plug-in descriptor";
             return nullptr;
         }
+#if defined(_WIN32)
+        // Loaded here, on the main thread, and kept loaded (DynamicModule::warm). A failure is
+        // reported by the create below.
+        if (desc_.id == "VST3") {
+            std::string ignored;
+            core::DynamicModule::preload(plugin.fileOrIdentifier, true, ignored);
+        }
+#endif
         juce::String err;
         auto inst = sharedJuceFormatManager().createPluginInstance(juceDesc, sampleRate, maxBlockSize, err);
         if (!inst) {

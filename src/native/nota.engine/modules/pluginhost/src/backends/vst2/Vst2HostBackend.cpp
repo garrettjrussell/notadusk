@@ -29,12 +29,21 @@ class Vst2HostBackend final : public IPluginHostBackend {
 
     bool preloadBinary(const dsp::PluginDescriptor& plugin, std::string& error) const override {
         if (plugin.fileOrIdentifier.empty()) return true;
-        return core::DynamicModule::preload(
+        return core::DynamicModule::warm(
             plugin.fileOrIdentifier, core::isDirectoryUtf8(plugin.fileOrIdentifier), error);
     }
 
     std::unique_ptr<IHostedPluginInstance> createInstance(const dsp::PluginDescriptor& plugin, double sampleRate,
         int32_t maxBlockSize, std::string* error) const override {
+#if defined(_WIN32)
+        // Loaded here, on the main thread, and kept loaded (DynamicModule::warm). A failure is
+        // reported by the create below.
+        if (!plugin.fileOrIdentifier.empty()) {
+            std::string ignored;
+            core::DynamicModule::preload(
+                plugin.fileOrIdentifier, core::isDirectoryUtf8(plugin.fileOrIdentifier), ignored);
+        }
+#endif
         return vst2::createVst2PluginInstance(plugin, sampleRate, maxBlockSize, error);
     }
 };

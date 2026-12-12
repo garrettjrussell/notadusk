@@ -32,6 +32,7 @@ PluginEffect::PluginEffect(std::unique_ptr<IHostedPluginInstance> p, double sr, 
     : catalog_(std::move(catalog)), registry_(registry != nullptr ? registry : &PluginHostBackendRegistry::instance()) {
     editor_.onPreview = [this](
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
+    editor_.hasPreview = [this] { return !editorPreview().empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
     editor_.getMix = [this] { return pluginMix(); };
     editor_.setMix = [this](float m) {
@@ -49,6 +50,7 @@ PluginEffect::PluginEffect(const dsp::PluginDescriptor& desc, double sr, int32_t
     : desc_(desc), catalog_(std::move(catalog)), registry_(&registry) {
     editor_.onPreview = [this](
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
+    editor_.hasPreview = [this] { return !editorPreview().empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
     editor_.getMix = [this] { return pluginMix(); };
     editor_.setMix = [this](float m) {
@@ -126,9 +128,10 @@ void PluginEffect::setSampleRate(double sr, int32_t maxBlock) {
     if (!plugin_) return;
 
     plugin_->configureBuses(true);
+    // Starts at the current mix, not at "all dry": the first block would come out silent.
     dryDelay_.assign(
         HostedProcessBuffer::framesPerCall + static_cast<size_t>(std::max(0, plugin_->latencySamples())) + kDryHeadroom,
-        DryFrame{});
+        DryFrame{0.0f, 0.0f, std::clamp(sidechainMix() * pluginMix(), 0.0f, 1.0f)});
     dryPosition_ = 0;
     processBuffer_.prepare(plugin_->paramCount());
     plugin_->prepare(sr, HostedProcessBuffer::framesPerCall);

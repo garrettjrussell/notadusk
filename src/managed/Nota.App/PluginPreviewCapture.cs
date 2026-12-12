@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
 //
-// Browser ▸ right-click a plug-in ▸ Capture preview image: takes the picture by hand, for an
-// editor the automatic capture (the engine's, on hide) comes back blank for — GPU-drawn
-// windows like TAL's. It finds the plug-in on a track of the open project, opens its window
-// if it's closed, brings it to the front, waits for it to draw and copies it as it is on
-// screen (what the compositor shows, GPU content included) into PluginPreviewCache.
+// Browser ▸ right-click a plug-in ▸ Capture (or Snap new) preview image: takes the picture by
+// hand, to replace the first one or for an editor the automatic capture (the engine's, on first
+// open) comes back blank for — GPU-drawn windows like TAL's. It finds the plug-in on a track of the open project, opens its window
+// if it's closed (and closes it again), brings it to the front, waits for it to draw and copies
+// it, GPU content included, into PluginPreviewCache.
 // Windows only: elsewhere the automatic capture already reads GPU-drawn editors.
 
 using System;
@@ -29,13 +29,15 @@ internal static class PluginPreviewCapture
     {
         if (!OperatingSystem.IsWindows()) return Result.Unsupported;
         if (!FindOnTrack(engine, pluginId, out int track, out int device)) return Result.NotOnATrack;
+        bool wasOpen = true;
         try
         {
-            bool wasOpen = engine.PluginEditorIsOpen(track, device);
+            wasOpen = engine.PluginEditorIsOpen(track, device);
             if (!wasOpen) engine.OpenPluginEditor(track, device);
             await Task.Delay(wasOpen ? 150 : 1200);   // a fresh editor needs a moment to draw
             string title = engine.DeviceName(track, device);
-            IntPtr hwnd = FindEditorWindow(title.Length > 0 ? title : name);
+            IntPtr hwnd = title.Length > 0 ? FindEditorWindow(title) : IntPtr.Zero;
+            if (hwnd == IntPtr.Zero) hwnd = FindEditorWindow(name);   // the track's device can be renamed
             if (hwnd == IntPtr.Zero) return Result.NoWindow;
             SetForegroundWindow(hwnd);
             BringWindowToTop(hwnd);
@@ -43,11 +45,17 @@ internal static class PluginPreviewCapture
             // An effect's window draws its own title bar (with Nota's Mix knob) inside the client
             // area: leave it out of the picture.
             int bar = device >= 0 && engine.DevicePluginMix(track, device) >= 0 ? TitleBarHeight : 0;
-            byte[]? png = CaptureClient(hwnd, bar);
+            byte[]? png = null;
+            for (int attempt = 0; attempt < 5 && png is null; attempt++)   // null while the editor is still blank
+            {
+                if (attempt > 0) await Task.Delay(700);
+                png = CaptureClient(hwnd, bar);
+            }
             if (png is null) return Result.Failed;
             return PluginPreviewCache.SetFromBytes(pluginId, png) ? Result.Ok : Result.Failed;
         }
         catch { return Result.Failed; }
+        finally { if (!wasOpen) try { engine.ClosePluginEditor(track, device); } catch { } }
     }
 
     // The first track (instrument, then effects; Master last) that holds the plug-in.
@@ -56,14 +64,14 @@ internal static class PluginPreviewCapture
         for (int i = 0; i < engine.TrackCount; i++)
         {
             if (!engine.TryGetTrackInfo(i, out var ti)) continue;
-            if (ti.IsInstrument && engine.TrackInstrumentPluginId(ti.Id) == pluginId) { track = ti.Id; device = -1; return true; }
+            if (ti.IsInstrument && PluginPreviewCache.SamePlugin(engine.TrackInstrumentPluginId(ti.Id), pluginId)) { track = ti.Id; device = -1; return true; }
             int n = engine.TrackDeviceCount(ti.Id);
             for (int d = 0; d < n; d++)
-                if (engine.TrackDevicePluginId(ti.Id, d) == pluginId) { track = ti.Id; device = d; return true; }
+                if (PluginPreviewCache.SamePlugin(engine.TrackDevicePluginId(ti.Id, d), pluginId)) { track = ti.Id; device = d; return true; }
         }
         int m = engine.MasterTrackId, mc = engine.TrackDeviceCount(m);
         for (int d = 0; d < mc; d++)
-            if (engine.TrackDevicePluginId(m, d) == pluginId) { track = m; device = d; return true; }
+            if (PluginPreviewCache.SamePlugin(engine.TrackDevicePluginId(m, d), pluginId)) { track = m; device = d; return true; }
         track = device = 0;
         return false;
     }
@@ -92,18 +100,21 @@ internal static class PluginPreviewCapture
         return exact != IntPtr.Zero ? exact : partial;
     }
 
-    // The window's client area as it is on screen, as PNG.
     // The drawn title bar of an effect's window (PluginEditorWindow, setTitleBarHeight in the engine).
     private const int TitleBarHeight = 34;
 
-    private static byte[]? CaptureClient(IntPtr hwnd, int trimTop = 0)
+    // The window's client area as PNG: drawn by the window itself, so nothing lying over it gets
+    // in; a GPU-drawn editor comes back blank that way, and is copied from the screen instead.
+    private static byte[]? CaptureClient(IntPtr hwnd, int trimTop)
+        => CaptureClient(hwnd, trimTop, fromScreen: false) ?? CaptureClient(hwnd, trimTop, fromScreen: true);
+
+    private static byte[]? CaptureClient(IntPtr hwnd, int trimTop, bool fromScreen)
     {
         if (!GetClientRect(hwnd, out var rc)) return null;
         int w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
         int top = trimTop > 0 ? (int)Math.Round(trimTop * Math.Max(96u, GetDpiForWindow(hwnd)) / 96.0) : 0;
-        h -= top;
-        if (w <= 0 || h <= 0) return null;
-        var origin = new POINT { Y = top };
+        if (w <= 0 || h - top <= 0) return null;
+        var origin = new POINT();
         ClientToScreen(hwnd, ref origin);
 
         IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), bmp = CreateCompatibleBitmap(screen, w, h);
@@ -111,7 +122,10 @@ internal static class PluginPreviewCapture
         var pixels = new int[w * h];
         try
         {
-            if (!BitBlt(mem, 0, 0, w, h, screen, origin.X, origin.Y, SRCCOPY)) return null;
+            bool drawn = fromScreen
+                ? BitBlt(mem, 0, 0, w, h, screen, origin.X, origin.Y, SRCCOPY)
+                : PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+            if (!drawn) return null;
             SelectObject(mem, old);
             var bi = new BITMAPINFOHEADER
             {
@@ -127,6 +141,8 @@ internal static class PluginPreviewCapture
             ReleaseDC(IntPtr.Zero, screen);
         }
 
+        if (top > 0) { pixels = pixels[(top * w)..]; h -= top; }
+        if (IsBlank(pixels, w, h)) return null;
         for (int i = 0; i < pixels.Length; i++) pixels[i] |= unchecked((int)0xFF000000);   // opaque
         using var wb = new WriteableBitmap(new PixelSize(w, h), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         using (var fb = wb.Lock())
@@ -136,8 +152,20 @@ internal static class PluginPreviewCapture
         return ms.ToArray();
     }
 
+    // One flat colour, sampled on a grid: the editor hasn't drawn yet.
+    private static bool IsBlank(int[] pixels, int w, int h)
+    {
+        int first = pixels[h / 48 * w + w / 48] & 0xFFFFFF;
+        for (int y = 0; y < 24; y++)
+            for (int x = 0; x < 24; x++)
+                if ((pixels[(2 * y + 1) * h / 48 * w + (2 * x + 1) * w / 48] & 0xFFFFFF) != first) return false;
+        return true;
+    }
+
     // ---- Win32 ---------------------------------------------------------------
     private const int SRCCOPY = 0x00CC0020;
+    private const uint PW_CLIENTONLY = 1, PW_RENDERFULLCONTENT = 2;
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }

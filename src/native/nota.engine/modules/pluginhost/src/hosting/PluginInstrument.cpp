@@ -57,6 +57,7 @@ PluginInstrument::PluginInstrument(const dsp::PluginDescriptor& desc, double sr,
     };
     editor_.onPreview = [this](
                             std::vector<uint8_t> jpeg) { editorPreview = dsp::EditorPreview::make(std::move(jpeg)); };
+    editor_.hasPreview = [this] { return !editorPreview.empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
     if (desc.name.empty() && desc.identifier.empty()) return;
     startLoad();

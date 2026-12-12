@@ -27,6 +27,12 @@ internal static partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "nota_pluginhost_scan_current")]
     internal static partial IntPtr PluginHostScanCurrent();
 
+    [LibraryImport(Lib, EntryPoint = "nota_pluginhost_scan_activity")]
+    internal static partial IntPtr PluginHostScanActivity(int fromResult);
+
+    [LibraryImport(Lib, EntryPoint = "nota_pluginhost_scan_stop")]
+    internal static partial void PluginHostScanStop();
+
     [LibraryImport(Lib, EntryPoint = "nota_pluginhost_scan_failed_count")]
     internal static partial int PluginHostScanFailedCount();
 

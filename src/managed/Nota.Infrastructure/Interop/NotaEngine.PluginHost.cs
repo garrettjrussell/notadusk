@@ -58,6 +58,13 @@ public sealed partial class NotaEngine
         }
     }
 
+    /// <summary>The plugins being probed and the results from <paramref name="fromResult"/> on (any thread).</summary>
+    public static PluginScanActivity? ScanActivity(int fromResult)
+        => PluginScanActivity.Parse(Marshal.PtrToStringUTF8(NativeMethods.PluginHostScanActivity(fromResult)) ?? "");
+
+    /// <summary>Asks the running scan to stop (any thread); no-op when none runs.</summary>
+    public static void StopScan() => NativeMethods.PluginHostScanStop();
+
     /// <summary>Remembered failed candidates, skipped until their file changes.</summary>
     public static int ScanFailedCount => NativeMethods.PluginHostScanFailedCount();
 

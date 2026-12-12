@@ -36,6 +36,12 @@ class NOTA_CORE_API DynamicModule final {
     /// Verifies and pre-maps a plug-in binary or bundle off the audio thread before instantiation.
     static bool preload(const std::string& utf8Path, bool isBundleDir, std::string& outError);
 
+    // For a worker thread: gets the binary ready without running its code where that has to happen
+    // on the main thread. Windows plug-ins may take the thread that loads them for the UI thread and
+    // deadlock opening their editor (Halogen FM), so there this only reads the file into the disk
+    // cache; preload() on the main thread then loads it. Elsewhere it is preload().
+    static bool warm(const std::string& utf8Path, bool isBundleDir, std::string& outError);
+
   private:
     void* handle_ = nullptr;
     void* bundleHandle_ = nullptr;

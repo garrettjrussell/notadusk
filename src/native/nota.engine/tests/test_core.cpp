@@ -72,6 +72,8 @@ void testDynamicModule() {
     CHECK(!err.empty());
     CHECK(!nota::core::DynamicModule::preload("/nonexistent/nota_missing_plugin.vst", false, err));
     CHECK(!err.empty());
+    CHECK(!nota::core::DynamicModule::warm("/nonexistent/nota_missing_plugin.vst", false, err));
+    CHECK(!err.empty());
     CHECK(mod.symbol("VSTPluginMain") == nullptr);
 
 #if defined(NOTA_TEST_VST2_PROBE_DIR)
@@ -85,6 +87,7 @@ void testDynamicModule() {
                 CHECK(false);
                 continue;
             }
+            CHECK(nota::core::DynamicModule::warm(p.string(), isDir, err));
             nota::core::DynamicModule loaded;
             CHECK(loaded.open(p.string(), isDir, err));
             CHECK(loaded.isLoaded());

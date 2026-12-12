@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
 //
 // A shared picture of each plug-in's window, for the browser's preview images. The engine
-// keeps a JPEG of a hosted plug-in's window as it was last hidden, on that one device in that
-// one project (specs/046). This watches every hosted device's preview serial (a couple of times
-// a second, from the UI tick) and copies a new picture to <data>/PluginPreviews, one file per
-// plug-in id, so the browser can show it under the plug-in's row in any project. Opening a
+// keeps a JPEG of a hosted plug-in's window as it looked when first opened, on that one device in
+// that one project (specs/046). This watches every hosted device's preview serial (a couple of
+// times a second, from the UI tick) and copies the picture of a plug-in that has none yet to
+// <data>/PluginPreviews, one file per plug-in id, so the browser can show it under the plug-in's
+// row in any project. After that only the user changes it (SetFromBytes, Remove). Opening a
 // project whose devices carry previews fills the cache too. Thumbnails are decoded once and kept.
 
 using System;
@@ -14,6 +15,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Media.Imaging;
+using Microsoft.Extensions.DependencyInjection;
 using Nota.Application;
 using Nota.Infrastructure;
 
@@ -127,7 +129,33 @@ internal static class PluginPreviewCache
         Changed?.Invoke(pluginId);
     }
 
-    /// <summary>From the UI tick: copies any new window picture on any hosted device to the cache.</summary>
+    /// <summary>Whether two ids mean the same plug-in. A loaded device's id can differ from the
+    /// catalog's in the file hash (the catalog may list the binary inside a VST3 bundle, the
+    /// device the bundle), so that part is left out.</summary>
+    public static bool SamePlugin(string a, string b)
+        => a.Length > 0 && (string.Equals(a, b, StringComparison.Ordinal)
+                            || WithoutFileHash(a) is { Length: > 0 } x && string.Equals(x, WithoutFileHash(b), StringComparison.Ordinal));
+
+    private static string WithoutFileHash(string pluginId)
+    {
+        int last = pluginId.LastIndexOf('-');
+        int second = last > 0 ? pluginId.LastIndexOf('-', last - 1) : -1;
+        return second > 0 ? pluginId[..second] + pluginId[last..] : "";
+    }
+
+    // The id the browser lists the plug-in under (its pictures are kept under that one).
+    private static string CatalogId(string pluginId)
+    {
+        try
+        {
+            var catalog = App.Services.GetRequiredService<IPluginCatalog>();
+            int i = catalog.IndexOfId(pluginId);
+            return i >= 0 && catalog.Id(i) is { Length: > 0 } id ? id : pluginId;
+        }
+        catch { return pluginId; }
+    }
+
+    /// <summary>From the UI tick: copies the window picture of any hosted plug-in that has none yet to the cache.</summary>
     public static void Poll(IAudioEngine engine)
     {
         long now = Environment.TickCount64;
@@ -158,6 +186,9 @@ internal static class PluginPreviewCache
         var key = (trackId, device, pluginId);
         if (_seen.TryGetValue(key, out int last) && last == serial) return;
         _seen[key] = serial;
-        Save(pluginId, engine.GetPluginPreview(trackId, device));
+        // The first picture stays: only Snap new preview image (or Remove) changes it.
+        string id = CatalogId(pluginId);
+        if (Has(id)) return;
+        Save(id, engine.GetPluginPreview(trackId, device));
     }
 }

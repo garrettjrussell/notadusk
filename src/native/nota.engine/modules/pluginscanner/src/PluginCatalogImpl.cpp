@@ -523,6 +523,18 @@ void PluginCatalogImpl::forgetFailed(const std::string& candidateId) {
     failed_.erase(candidateId);
 }
 
+std::map<std::string, int64_t> PluginCatalogImpl::failedSnapshot() const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    return failed_;
+}
+
+void PluginCatalogImpl::restoreFailed(
+    const std::map<std::string, int64_t>& before, const std::set<std::string>& finished) {
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    for (const auto& [id, stamp] : before)
+        if (finished.count(id) == 0) failed_.emplace(id, stamp);
+}
+
 void PluginCatalogImpl::clearFailed() {
     std::unique_lock<std::shared_mutex> lock(mutex_);
     failed_.clear();
@@ -535,6 +547,11 @@ int32_t PluginCatalogImpl::failedCount() const {
 }
 
 void PluginCatalogImpl::loadOnce() {
+    // Called for every catalogue read: no disk access once loaded.
+    {
+        std::shared_lock<std::shared_mutex> readLock(mutex_);
+        if (catalogLoaded_) return;
+    }
     const std::string dir = effectiveSupportDir();
     std::unique_lock<std::shared_mutex> lock(mutex_);
     if (catalogLoaded_) return;
@@ -585,6 +602,11 @@ void PluginCatalogImpl::save() const {
 }
 
 void PluginCatalogImpl::loadFailedOnce() {
+    // Called for every catalogue read: no disk access once loaded.
+    {
+        std::shared_lock<std::shared_mutex> readLock(mutex_);
+        if (failedLoaded_) return;
+    }
     const std::string dir = effectiveSupportDir();
     std::unique_lock<std::shared_mutex> lock(mutex_);
     if (failedLoaded_) return;
@@ -655,6 +677,11 @@ void PluginCatalogImpl::loadFormatScanStateLocked(
 }
 
 void PluginCatalogImpl::loadScanPathsOnce() {
+    // Called for every catalogue read: no disk access once loaded.
+    {
+        std::shared_lock<std::shared_mutex> readLock(mutex_);
+        if (scanPathsLoaded_) return;
+    }
     const std::string dir = effectiveSupportDir();
     std::vector<std::string> changedFormats;
     {

@@ -42,6 +42,20 @@ extern "C" NOTA_API const char* nota_pluginhost_scan_current(void) {
     return name.c_str();
 }
 
+extern "C" NOTA_API const char* nota_pluginhost_scan_activity(int32_t from_result) {
+    try {
+        thread_local std::string text;
+        text = nota::pluginscanner::sharedScanner().activity(from_result);
+        return text.c_str();
+    } catch (...) {
+        return ""; // AR-7: nothing unwinds across the C ABI
+    }
+}
+
+extern "C" NOTA_API void nota_pluginhost_scan_stop(void) {
+    nota::pluginscanner::sharedScanner().stopScan();
+}
+
 extern "C" NOTA_API int32_t nota_pluginhost_scan_failed_count(void) {
     auto& catalog = nota::pluginscanner::sharedCatalog();
     catalog.loadFailedOnce();

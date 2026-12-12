@@ -5,10 +5,14 @@
 
 #include "nota/core/Utf8Path.h"
 
+#include <cstddef>
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -173,6 +177,28 @@ bool DynamicModule::preload(const std::string& utf8Path, bool isBundleDir, std::
     const char* why = ::dlerror();
     outError = why != nullptr ? why : "dlopen failed";
     return false;
+#endif
+}
+
+bool DynamicModule::warm(const std::string& utf8Path, bool isBundleDir, std::string& outError) {
+#if defined(_WIN32)
+    outError.clear();
+    if (utf8Path.empty()) {
+        outError = "empty module path";
+        return false;
+    }
+    std::ifstream in(resolveWindowsTarget(utf8Path, isBundleDir), std::ios::binary);
+    if (!in) {
+        outError = "cannot read the module";
+        return false;
+    }
+    constexpr std::size_t kChunk = 1u << 20u;
+    constexpr int kMaxChunks = 256; // the rest is paged in as it runs
+    std::vector<char> buf(kChunk);
+    for (int i = 0; i < kMaxChunks && in.read(buf.data(), static_cast<std::streamsize>(buf.size())); ++i) {}
+    return true;
+#else
+    return preload(utf8Path, isBundleDir, outError);
 #endif
 }
 

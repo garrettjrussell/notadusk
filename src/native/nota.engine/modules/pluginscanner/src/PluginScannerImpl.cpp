@@ -20,7 +20,9 @@
 #include <fstream>
 #include <memory>
 #include <ios>
+#include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -39,8 +41,26 @@ const char* outcomeLabel(Outcome o) noexcept {
     case Outcome::Timeout: return "timed out, worker killed";
     case Outcome::NoAnswer: return "no answer (worker crashed or exited)";
     case Outcome::StartFailed: return "worker failed to start";
+    case Outcome::Cancelled: return "cancelled";
     }
     return "?";
+}
+
+// The result word in a nota_pluginhost_scan_activity line.
+const char* resultWord(Outcome o, bool foundAny) noexcept {
+    switch (o) {
+    case Outcome::Ok: return foundAny ? "found" : "empty";
+    case Outcome::Timeout: return "timeout";
+    case Outcome::NoAnswer: return "crashed";
+    default: return "error";
+    }
+}
+
+// A value for one tab-separated field.
+std::string field(std::string s) {
+    for (auto& c : s)
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    return s;
 }
 
 std::string isoTimestampNow() {
@@ -154,6 +174,9 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
     {
         std::lock_guard<std::mutex> curLock(currentMutex_);
         current_.clear();
+        active_.clear();
+        results_.clear();
+        ++scanSerial_;
     }
     scanning_.store(true, std::memory_order_release);
     struct IdleGuard {
@@ -166,7 +189,12 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
     log.line("scan start, worker " + std::string(workerPath) +
              (onlyDirStr.empty() ? std::string{} : ", only " + onlyDirStr));
 
-    if ((flags & kScanRetryFailedFlag) != 0) catalog_->clearFailed();
+    std::map<std::string, int64_t> failedBefore;
+    if ((flags & kScanRetryFailedFlag) != 0) {
+        failedBefore = catalog_->failedSnapshot();
+        catalog_->clearFailed();
+    }
+    std::set<std::string> finished; // guarded by currentMutex_
 
     catalog_->removeMissingByBackends();
     catalog_->removeCaseDuplicates();
@@ -202,16 +230,19 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
         if (stopRequested_.load(std::memory_order_acquire)) return true;
 
         const std::string disp = probe.backend->candidateDisplayName(probe.candidateId);
+        int32_t probeId = 0;
         {
             std::lock_guard<std::mutex> curLock(currentMutex_);
             current_ = disp;
+            probeId = ++nextProbeId_;
+            active_.push_back({probeId, probe.formatId, disp, finalAttempt && probes.size() > 1, Clock::now()});
         }
         log.line("probe " + probe.formatId + " " + probe.candidateId + (finalAttempt ? " (alone)" : ""));
         const auto t0 = Clock::now();
         Outcome outcome = Outcome::StartFailed;
         std::string detail;
-        const auto descs =
-            (finalAttempt ? patient : worker).scanDescriptions(probe.formatId, probe.candidateId, &outcome, &detail);
+        const auto descs = (finalAttempt ? patient : worker)
+                               .scanDescriptions(probe.formatId, probe.candidateId, &outcome, &detail, &stopRequested_);
         for (const auto& desc : descs) catalog_->addDescriptor(desc);
 
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
@@ -219,9 +250,19 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
                  " types, " + std::to_string(ms) + " ms" + (detail.empty() ? std::string{} : " (" + detail + ")"));
 
         const bool retry = !finalAttempt && (outcome == Outcome::Timeout || outcome == Outcome::NoAnswer);
+        {
+            std::lock_guard<std::mutex> curLock(currentMutex_);
+            std::erase_if(active_, [&](const ActiveProbe& a) { return a.id == probeId; });
+            if (!retry && outcome != Outcome::Cancelled) {
+                finished.insert(probe.candidateId);
+                results_.push_back(std::string("R\t") + resultWord(outcome, !descs.empty()) + '\t' +
+                                   field(probe.formatId) + '\t' + std::to_string(descs.size()) + '\t' +
+                                   std::to_string(ms) + '\t' + field(disp) + '\t' + field(probe.candidateId) + '\n');
+            }
+        }
         if (!descs.empty()) {
             catalog_->forgetFailed(probe.candidateId);
-        } else if (!retry && outcome != Outcome::StartFailed) {
+        } else if (!retry && outcome != Outcome::StartFailed && outcome != Outcome::Cancelled) {
             catalog_->markFailed(probe.formatId, probe.candidateId);
         }
         done_.fetch_add(1, std::memory_order_relaxed);
@@ -269,6 +310,8 @@ int32_t PluginScannerImpl::scanEx(std::string_view workerPath, const char* onlyD
         for (auto& t : retryPool) t.join();
     }
 
+    // Stopped early: the failures not reached stay remembered, so the next scan skips them.
+    if (stopRequested_.load(std::memory_order_acquire)) catalog_->restoreFailed(failedBefore, finished);
     catalog_->save();
     catalog_->saveFailed();
     const int32_t totalKnown = catalog_->count();
@@ -283,6 +326,19 @@ dsp::PluginScanProgress PluginScannerImpl::progress() const {
     out.done = done_.load(std::memory_order_relaxed);
     out.total = total_.load(std::memory_order_relaxed);
     out.currentPlugin = currentPlugin();
+    return out;
+}
+
+std::string PluginScannerImpl::activity(int32_t fromResult) const {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(currentMutex_);
+    std::string out = "S\t" + std::to_string(scanSerial_) + '\t' + std::to_string(results_.size()) + '\n';
+    for (const auto& a : active_) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - a.started).count();
+        out += "A\t" + field(a.formatId) + '\t' + std::to_string(ms) + '\t' + (a.retry ? "1" : "0") + '\t' +
+               field(a.name) + '\n';
+    }
+    for (size_t i = static_cast<size_t>(std::max(0, fromResult)); i < results_.size(); ++i) out += results_[i];
     return out;
 }
 

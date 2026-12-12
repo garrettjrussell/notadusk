@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
 //
 // Preferences → Plug-ins: plug-in window behavior, per-format scan folders (with dynamic
-// VST3 | VST2 | ... segmented switcher driven by IPluginCatalog.Formats), and rescan trigger.
+// VST3 | VST2 | ... segmented switcher driven by IPluginCatalog.Formats). The scan itself is in
+// PreferencesWindow.PluginScan.cs.
 
 using System;
 using System.Collections.Generic;
@@ -149,28 +150,6 @@ public sealed partial class PreferencesWindow
             RenderFolders();
         };
 
-        var rescanStatus = new TextBlock { FontSize = 10, Foreground = TextTertiary, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        var rescan = Btn(Loc.T("preferences.rescan_plugins"));
-        rescan.Click += async (_, _) =>
-        {
-            if (_main is null) { rescanStatus.Text = Loc.T("preferences.plugin_scanning_is_unavailable_in"); return; }
-            rescan.IsEnabled = false;
-            rescan.Content = Loc.T("preferences.scanning");
-            int folders = formats.Sum(f => _catalog.ScanPathCountFor(f.Id));
-            rescanStatus.Text = Loc.Plural("preferences.searching_folders", folders);
-            try
-            {
-                // An explicit Rescan also retries plugins that failed before.
-                var progress = new Progress<PluginScanProgress>(p => rescanStatus.Text = PluginScan.Describe(p));
-                int? n = await PluginScan.RescanAsync(_main, progress, retryFailed: true);
-                int failed = _catalog.FailedCount;
-                rescanStatus.Text = n is not { } c ? Loc.T("preferences.scanner_worker_not_found")
-                    : Loc.Plural("preferences.found_plugins", c) +
-                      (failed > 0 ? Loc.F("preferences.couldnt_be_loaded_see_plugin", failed) : "");
-            }
-            finally { rescan.IsEnabled = true; rescan.Content = Loc.T("preferences.rescan_plugins"); }
-        };
-
         var settings = App.Services.GetRequiredService<ISettingsService>();
         var openOnInsert = SwitchRow(Loc.T("preferences.open_plug_in_window_on"), settings.Current.OpenPluginWindowOnInsert, on =>
         {
@@ -179,6 +158,7 @@ public sealed partial class PreferencesWindow
         });
 
         return Sections(
+            PluginScanSection(),
             PluginManagementSection(),
             Section(Loc.T("preferences.plug_in_window"), 10, openOnInsert,
                 Caption(Loc.T("preferences.adding_a_plug_in_from"))),
@@ -186,8 +166,6 @@ public sealed partial class PreferencesWindow
                 switcher,
                 well,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { addBtn, removeBtn, restoreBtn } },
-                caption),
-            Section(Loc.T("preferences.scan"), 10,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { rescan, rescanStatus } }));
+                caption));
     }
 }

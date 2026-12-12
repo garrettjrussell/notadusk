@@ -143,9 +143,10 @@ public sealed partial class PreferencesWindow
             RenderPriority();
         }
 
-        CatalogChanged();
-        if (_main is { } main)
+        if (_main is not { } main) CatalogChanged();
+        else
         {
+            // Filled on attach, not here as well: the list is long.
             section.AttachedToVisualTree += (_, _) =>
             {
                 main.Browser.PluginCatalogChanged += CatalogChanged;

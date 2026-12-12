@@ -33,7 +33,7 @@ public enum BrowserItemKind
 }
 
 /// <summary>Active library filter for the device tabs (Instr / FX / MIDI).</summary>
-public enum BrowserFilter { None, Favorites, Tag }
+public enum BrowserFilter { None, Favorites, Tag, Untagged }
 
 /// <summary>The Files browse view's list: filled, an empty folder, or a folder Nota can't read.</summary>
 public enum BrowseListState { Ok, Empty, Unreadable }
@@ -398,6 +398,20 @@ public sealed partial class BrowserViewModel : ObservableObject
         return all.Where(tag => here.Contains(tag.Id) || !anywhere.Contains(tag.Id)).ToList();
     }
 
+    /// <summary>The tags a device's right-click menu offers: instrument tags on an instrument,
+    /// effect tags (audio and MIDI alike) on an effect, always with the Hidden tag, the ones the
+    /// device carries already and the ones nothing carries yet.</summary>
+    public IReadOnlyList<BrowserTag> TagsOfferedTo(BrowserItem it)
+    {
+        if (_library is null) return Array.Empty<BrowserTag>();
+        bool Lists(IEnumerable<BrowserItem> tree) => tree.Any(n => n.LibraryKey == it.LibraryKey);
+        var offered = new HashSet<string>(_library.TagIdsFor(it.LibraryKey), StringComparer.Ordinal);
+        if (HiddenTag() is { } hidden) offered.Add(hidden.Id);
+        if (Lists(_instrTree)) offered.UnionWith(TagsOn(0).Select(t => t.Id));
+        if (Lists(_fxTree) || Lists(_midiTree)) offered.UnionWith(TagsOn(1).Concat(TagsOn(2)).Select(t => t.Id));
+        return _library.Tags.Where(t => offered.Contains(t.Id)).ToList();
+    }
+
     /// <summary>Drops a tag filter the tab doesn't offer (on switching tabs).</summary>
     public void ClearTagFilterUnlessOn(int tab)
     {
@@ -517,6 +531,8 @@ public sealed partial class BrowserViewModel : ObservableObject
     {
         BrowserFilter.Favorites => _library?.IsFavorite(node.LibraryKey) ?? false,
         BrowserFilter.Tag => _library?.TagIdsFor(node.LibraryKey).Contains(_filterTagId) ?? false,
+        // The Hidden tag counts: a hidden device is dealt with, not waiting for a tag.
+        BrowserFilter.Untagged => _library is null || _library.TagIdsFor(node.LibraryKey).Count == 0,
         _ => true,
     };
 

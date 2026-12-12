@@ -21,6 +21,11 @@ public interface IPluginCatalog
     int Scan(string workerPath, string? onlyDir, bool retryFailed) => Scan(workerPath);
     /// <summary>Progress of the running scan, readable from any thread; null when none runs.</summary>
     PluginScanProgress? ScanProgress => null;
+    /// <summary>What the running (or last) scan is doing: the plugins being probed now and the
+    /// finished ones from number <paramref name="fromResult"/> on. Any thread; null when unsupported.</summary>
+    PluginScanActivity? ScanActivity(int fromResult) => null;
+    /// <summary>Asks the running scan to stop; what it found so far is kept.</summary>
+    void StopScan() { }
     /// <summary>Plugins that failed to load (crash, hang, nothing inside), skipped until they change.</summary>
     int FailedCount => 0;
     /// <summary>Number of plugins currently in the catalog.</summary>
@@ -74,3 +79,53 @@ public interface IPluginCatalog
 /// <summary>A running plugin scan: probes finished of <see cref="Total"/> (0 while still
 /// searching folders), and a plugin being probed now.</summary>
 public readonly record struct PluginScanProgress(int Done, int Total, string Current);
+
+public enum PluginScanOutcome { Found, Empty, TimedOut, Crashed, Error }
+
+/// <summary>A plugin being probed now; <see cref="Retry"/>: its second, longer try.</summary>
+public sealed record PluginScanProbe(string Format, string Name, TimeSpan Elapsed, bool Retry);
+
+/// <summary>A plugin the scan is done with. <see cref="Found"/>: plugins inside the file.</summary>
+public sealed record PluginScanResult(PluginScanOutcome Outcome, string Format, int Found, TimeSpan Elapsed, string Name, string Path);
+
+/// <summary>One poll of a scan. <see cref="Scan"/> changes when a new scan starts;
+/// <see cref="ResultCount"/> counts all its results, not just the ones listed here.</summary>
+public sealed record PluginScanActivity(int Scan, int ResultCount, IReadOnlyList<PluginScanProbe> Probing,
+    IReadOnlyList<PluginScanResult> Results)
+{
+    /// <summary>Reads the engine's text (nota_pluginhost_scan_activity in nota_engine.h).</summary>
+    public static PluginScanActivity? Parse(string text)
+    {
+        int scan = -1, count = 0;
+        var probing = new List<PluginScanProbe>();
+        var results = new List<PluginScanResult>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.Split('\t');
+            switch (f[0])
+            {
+                case "S" when f.Length >= 3:
+                    scan = Int(f[1]);
+                    count = Int(f[2]);
+                    break;
+                case "A" when f.Length >= 5:
+                    probing.Add(new(f[1], f[4], TimeSpan.FromMilliseconds(Int(f[2])), f[3] == "1"));
+                    break;
+                case "R" when f.Length >= 7:
+                    var outcome = f[1] switch
+                    {
+                        "found" => PluginScanOutcome.Found,
+                        "empty" => PluginScanOutcome.Empty,
+                        "timeout" => PluginScanOutcome.TimedOut,
+                        "crashed" => PluginScanOutcome.Crashed,
+                        _ => PluginScanOutcome.Error,
+                    };
+                    results.Add(new(outcome, f[2], Int(f[3]), TimeSpan.FromMilliseconds(Int(f[4])), f[5], f[6]));
+                    break;
+            }
+        }
+        return scan < 0 ? null : new(scan, count, probing, results);
+
+        static int Int(string s) => int.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out int v) ? v : 0;
+    }
+}

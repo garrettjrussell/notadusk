@@ -6,6 +6,8 @@
 // shipped beside the app; the native catalog tolerates a scan off the UI thread.
 
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,19 +50,97 @@ internal static class PluginScan
     {
         if (WorkerPath is not { } worker) return null;
         var catalog = App.Services.GetRequiredService<IPluginCatalog>();
-        var scan = Task.Run(() => catalog.Scan(worker, onlyDir, retryFailed));
-        if (progress is not null)
+        if (_running++ == 0)
         {
+            // Until the engine starts the new scan it still reports the last one: don't list that again.
+            _lastScan = catalog.ScanActivity(int.MaxValue)?.Scan ?? -1;
+            Stopping = false;
+            Progress = default;
+            Probing = [];
+            Added = 0;
+            _results.Clear();
+            Started?.Invoke();
+        }
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var scan = Task.Run(() => catalog.Scan(worker, onlyDir, retryFailed));
+            // What the scan finds shows up in the browser while it runs. Rebuilding the lists has
+            // a cost, so it waits longer after a slow one.
+            int shown = 0;
+            long nextRefresh = 1000;
             // A first scan of a large plugin folder takes minutes: keep showing that it moves.
             while (!scan.IsCompleted)
             {
                 await Task.WhenAny(scan, Task.Delay(250));
-                if (catalog.ScanProgress is { } p) progress.Report(p);
+                if (catalog.ScanProgress is { } p) { Progress = p; progress?.Report(p); }
+                Poll(catalog);
+                if (scan.IsCompleted || Added == shown || clock.ElapsedMilliseconds < nextRefresh) continue;
+                shown = Added;
+                long before = clock.ElapsedMilliseconds;
+                main.Browser.RefreshPluginCatalog();
+                nextRefresh = clock.ElapsedMilliseconds + Math.Max(2000, 20 * (clock.ElapsedMilliseconds - before));
             }
+            int n = await scan;
+            Poll(catalog);
+            main.Browser.RefreshPluginCatalog();
+            return n;
         }
-        int n = await scan;
-        main.Browser.RefreshPluginCatalog();
-        return n;
+        finally
+        {
+            Elapsed = clock.Elapsed;
+            if (--_running == 0) { Probing = []; Updated?.Invoke(); }
+        }
+    }
+
+    // The scan every window shows, whoever started it. UI thread only.
+    private static int _running, _scanNumber = -1, _lastScan = -1;
+    private static readonly List<PluginScanResult> _results = new();
+
+    public static bool IsRunning => _running > 0;
+    /// <summary>Stop was asked for during this scan (or the last one).</summary>
+    public static bool Stopping { get; private set; }
+    public static PluginScanProgress Progress { get; private set; }
+    /// <summary>The plugins being probed now, longest first.</summary>
+    public static IReadOnlyList<PluginScanProbe> Probing { get; private set; } = [];
+    /// <summary>Finished plugins of the running or last scan, oldest first.</summary>
+    public static IReadOnlyList<PluginScanResult> Results => _results;
+    public static int Added { get; private set; }
+    public static int Failed => _results.Count - Added;
+    /// <summary>How long the last scan took.</summary>
+    public static TimeSpan Elapsed { get; private set; }
+    /// <summary>A scan began: the results start over.</summary>
+    public static event Action? Started;
+    /// <summary>Anything above changed (a few times a second while a scan runs).</summary>
+    public static event Action? Updated;
+
+    public static void Stop()
+    {
+        if (!IsRunning) return;
+        Stopping = true;
+        App.Services.GetRequiredService<IPluginCatalog>().StopScan();
+        Updated?.Invoke();
+    }
+
+    private static void Poll(IPluginCatalog catalog)
+    {
+        var activity = catalog.ScanActivity(_results.Count);
+        if (activity is null || activity.Scan == _lastScan) return;
+        if (activity.Scan != _scanNumber)
+        {
+            // Another scan than last time: its results count from 0.
+            _scanNumber = activity.Scan;
+            _results.Clear();
+            Started?.Invoke();
+            activity = catalog.ScanActivity(0) ?? activity;
+        }
+        _results.AddRange(activity.Results);
+        Added = 0;
+        foreach (var r in _results) if (r.Outcome == PluginScanOutcome.Found) Added++;
+        var probing = new List<PluginScanProbe>(activity.Probing);
+        probing.Sort((a, b) => b.Elapsed.CompareTo(a.Elapsed));
+        Probing = probing;
+        Updated?.Invoke();
     }
 
     /// <summary>Status line for a running scan, e.g. "Scanning plugins · 312 of 1,000 · Analytiks".</summary>

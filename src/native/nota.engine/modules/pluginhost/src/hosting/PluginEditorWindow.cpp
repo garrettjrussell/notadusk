@@ -15,6 +15,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -745,13 +746,22 @@ void EditorHost::open(IHostedPluginInstance& p) {
         window->reshow();
     }
     applyOpenState(window != nullptr && window->isVisible());
-    // A picture of the window shortly after it opens too (not only when it hides), once the
-    // editor has drawn itself: the browser's preview images fill in without closing it.
+    // The picture of the window is taken once, shortly after it first opens, when the editor
+    // has drawn itself. Hiding it takes one only if there is none yet (closed sooner than that).
+    snapshotSoon(0);
+}
+
+// Tries again a few times while the window is open: a slow editor is still blank at first.
+void EditorHost::snapshotSoon(int attempt) {
+    static constexpr std::array<int, 4> kDelaysMs{1500, 1500, 3000, 5000};
+    if (attempt >= static_cast<int>(kDelaysMs.size())) return;
     std::weak_ptr<int> alive = life_;
-    juce::Timer::callAfterDelay(1500, [this, alive] {
+    juce::Timer::callAfterDelay(kDelaysMs[static_cast<size_t>(attempt)], [this, alive, attempt] {
         if (alive.expired() || window == nullptr || !window->isVisible()) return;
         win::guardPluginWindows(window->getWindowHandle()); // windows the editor made since it opened
+        if (hasPreview && hasPreview()) return;
         snapshot();
+        snapshotSoon(attempt + 1);
     });
 }
 
@@ -777,7 +787,7 @@ void EditorHost::close() {
 }
 
 void EditorHost::snapshot() {
-    if (!window || !onPreview) return;
+    if (!window || !onPreview || (hasPreview && hasPreview())) return;
     auto jpeg = snapshotEditor(*window);
     if (!jpeg.empty()) onPreview(std::move(jpeg));
 }

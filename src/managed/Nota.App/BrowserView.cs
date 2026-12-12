@@ -240,6 +240,9 @@ public sealed partial class BrowserView : UserControl
     // Header filter chips (Favorites + one per tag); rebuilt from the VM's tags.
     private readonly Border _chipsHost;
     private readonly ChipStrip _chipsPanel;
+    // Above the search (notadusk): Hidden and Not tagged, apart from the user's own tags.
+    private readonly Border _statusChipsHost;
+    private readonly WrapPanel _statusChips;
     // Files tab: the sample filter strip (Loops · One-shots · BPM · Key, and "Like …" while
     // showing similar sounds). Unlike the tag strip it wraps rather than folding into "+N":
     // it holds at most five fixed chips, and BPM and Key are the point of it.
@@ -353,6 +356,9 @@ public sealed partial class BrowserView : UserControl
         _chipsPanel = new ChipStrip(_overflowChip, _overflowText);
         _chipsHost = new Border { Margin = new Thickness(8, 0, 8, 8), Child = _chipsPanel };
 
+        _statusChips = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
+        _statusChipsHost = new Border { Margin = new Thickness(8, 8, 8, 0), Child = _statusChips };
+
         _sampleChips = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
         _sampleChipsHost = new Border { Margin = new Thickness(8, 0, 8, 8), Child = _sampleChips, IsVisible = false };
         // Category chips wrap rather than overflow into "+N": they are the main way to narrow
@@ -397,7 +403,7 @@ public sealed partial class BrowserView : UserControl
         contentHost.Children.Add(_emptyWrap);
 
         var right = new DockPanel();
-        var topStack = new StackPanel { Children = { headerRow, BuildFilesBars(), BuildProjectsBar(), _categoryChipsHost, _chipsHost, _sampleChipsHost } };
+        var topStack = new StackPanel { Children = { _statusChipsHost, headerRow, BuildFilesBars(), BuildProjectsBar(), _categoryChipsHost, _chipsHost, _sampleChipsHost } };
         DockPanel.SetDock(topStack, Dock.Top);
         DockPanel.SetDock(_statusBar, Dock.Bottom);
         DockPanel.SetDock(_previewFooter, Dock.Bottom);
@@ -746,7 +752,7 @@ public sealed partial class BrowserView : UserControl
         _previewFooter.SetContext(files: index == FilesTab);
         if (auditions) SyncPreview(_pages[index]);
         // Favorite/tag filter chips apply only to the device tabs.
-        _chipsHost.IsVisible = index is 0 or 1 or 2;
+        _chipsHost.IsVisible = _statusChipsHost.IsVisible = index is 0 or 1 or 2;
         // Each device tab has its own tags (notadusk): drop a tag filter the new tab doesn't offer.
         if (index is 0 or 1 or 2) { _vm?.ClearTagFilterUnlessOn(index); RebuildChips(); }
         RebuildCategoryChips();
@@ -1628,13 +1634,21 @@ public sealed partial class BrowserView : UserControl
     private void RebuildChips()
     {
         _chipsPanel.ClearChips();   // the "+N" is a permanent child, not one of the chips
+        _statusChips.Children.Clear();
         if (_vm is null) return;
+        var hidden = _vm.HiddenTag();
+        if (hidden is not null)
+            _statusChips.Children.Add(MakeChip(hidden.Title, hidden.Color,
+                _vm.FilterMode == BrowserFilter.Tag && _vm.FilterTagId == hidden.Id, () => ToggleFilter(BrowserFilter.Tag, hidden.Id)));
+        _statusChips.Children.Add(MakeChip(Loc.T("browser.not_tagged"), null,
+            _vm.FilterMode == BrowserFilter.Untagged, () => ToggleFilter(BrowserFilter.Untagged, "")));
         _chipsPanel.Children.Add(MakeChip(Loc.T("browser.favorites"), null,
             _vm.FilterMode == BrowserFilter.Favorites, () => ToggleFilter(BrowserFilter.Favorites, ""), small: true));
         // Only this tab's tags: instrument tags on Instruments, effect tags on the effect tabs.
         foreach (var t in _vm.TagsOn(_active is 0 or 1 or 2 ? _active : 0))
         {
             var tag = t;
+            if (tag.Id == hidden?.Id) continue;   // above the search
             bool active = _vm.FilterMode == BrowserFilter.Tag && _vm.FilterTagId == tag.Id;
             _chipsPanel.Children.Add(MakeChip(tag.Title, tag.Color, active, () => ToggleFilter(BrowserFilter.Tag, tag.Id), small: true));
         }
@@ -1966,13 +1980,15 @@ public sealed partial class BrowserView : UserControl
             hideItem.Click += (_, _) => _vm.SetHidden(item, !hidden);   // saved by HiddenDevicesChanged
             flyout.Items.Add(hideItem);
 
-            // A plug-in's preview picture by hand: for an editor the automatic capture can't see.
+            // A plug-in's preview picture by hand: a different one from the first, or the first for
+            // an editor the automatic capture can't see.
             if (item.IsPlugin && item.PluginId.Length > 0)
             {
-                var capture = new MenuItem { Header = Loc.T("browser.capture_preview_image") };
+                bool hasPicture = PluginPreviewCache.Has(item.PluginId);
+                var capture = new MenuItem { Header = hasPicture ? Loc.T("browser.snap_new_preview_image") : Loc.T("browser.capture_preview_image") };
                 capture.Click += async (_, _) => await CapturePreviewImageAsync(item);
                 flyout.Items.Add(capture);
-                if (PluginPreviewCache.Has(item.PluginId))
+                if (hasPicture)
                 {
                     var removePicture = new MenuItem { Header = Loc.T("browser.remove_preview_image") };
                     removePicture.Click += (_, _) => PluginPreviewCache.Remove(item.PluginId);
@@ -1982,7 +1998,8 @@ public sealed partial class BrowserView : UserControl
             }
 
             var tagsMenu = new MenuItem { Header = Loc.T("browser.tags") };
-            foreach (var t in _vm.Tags)
+            var offered = _vm.TagsOfferedTo(item);   // instrument tags on instruments, effect tags on effects
+            foreach (var t in offered)
             {
                 var tag = t;
                 bool assigned = _vm.IsTagAssigned(item, tag.Id);
@@ -1991,7 +2008,7 @@ public sealed partial class BrowserView : UserControl
                 mi.Click += (_, _) => _vm.AssignTag(item, tag.Id, !assigned);
                 tagsMenu.Items.Add(mi);
             }
-            if (_vm.Tags.Count > 0) tagsMenu.Items.Add(new Separator());
+            if (offered.Count > 0) tagsMenu.Items.Add(new Separator());
             var newTag = new MenuItem { Header = Loc.T("browser.new_tag") };
             newTag.Click += (_, _) => EditTagsRequested?.Invoke(item);   // create + assign to this device
             var editTags = new MenuItem { Header = Loc.T("browser.edit_tags") };

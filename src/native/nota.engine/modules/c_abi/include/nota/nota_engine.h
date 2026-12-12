@@ -3463,6 +3463,18 @@ NOTA_API int32_t nota_pluginhost_scan_progress(int32_t* done, int32_t* total);
 /* Name of a plugin being probed now (VST3 file name; "" for an AU or when none), UTF-8.
  * Owned by the engine, valid until the next call on the same thread. */
 NOTA_API const char* nota_pluginhost_scan_current(void);
+/* What the running scan (or the last one, until the next starts) is doing, UTF-8, one
+ * record per line with tab-separated fields:
+ *   S <scan number> <results so far>                         always the first line
+ *   A <format> <ms so far> <1 on a retry> <name>             a plugin being probed now
+ *   R <result> <format> <plugins found> <ms> <name> <path>   a finished one, oldest first
+ * <result>: found, empty (nothing usable inside), timeout, crashed or error. Only results
+ * from number `from_result` (0-based) are listed, so a caller polls for the new ones.
+ * Callable from any thread; owned by the engine, valid until the next call on the same thread. */
+NOTA_API const char* nota_pluginhost_scan_activity(int32_t from_result);
+/* Asks the running scan to stop: workers are killed within a moment, what was found so far is
+ * kept and the unfinished plugins are probed by the next scan. Any thread; no-op when idle. */
+NOTA_API void nota_pluginhost_scan_stop(void);
 /* Number of remembered failed candidates (skipped until their file changes). */
 NOTA_API int32_t nota_pluginhost_scan_failed_count(void);
 

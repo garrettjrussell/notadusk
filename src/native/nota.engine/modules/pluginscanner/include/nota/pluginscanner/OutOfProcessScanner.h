@@ -8,6 +8,7 @@
 #include "nota/dsp/PluginContracts.h"
 #include "nota/pluginscanner/Export.h"
 
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,12 +24,14 @@ class NOTA_PLUGINSCANNER_API OutOfProcessScanner {
         Timeout,     // no answer within the timeout — worker killed
         NoAnswer,    // worker exited (or crashed) without the sentinel block
         StartFailed, // worker could not be started
+        Cancelled,   // the caller's cancel flag was raised — worker killed
     };
 
     explicit OutOfProcessScanner(std::string workerPath, int timeoutMs = kDefaultTimeoutMs) noexcept;
 
     std::vector<dsp::PluginDescriptor> scanDescriptions(std::string_view formatId, std::string_view candidateId,
-        Outcome* outcome = nullptr, std::string* detail = nullptr) const noexcept;
+        Outcome* outcome = nullptr, std::string* detail = nullptr,
+        const std::atomic<bool>* cancel = nullptr) const noexcept;
 
     bool workerAvailable() const noexcept;
     const std::string& workerPath() const noexcept { return workerPath_; }

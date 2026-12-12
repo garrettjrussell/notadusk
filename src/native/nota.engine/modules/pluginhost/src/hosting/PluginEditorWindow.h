@@ -83,6 +83,8 @@ struct EditorHost {
     std::function<void(int32_t, float)> onNoteOn;
     std::function<void(int32_t)> onNoteOff;
     std::function<void(std::vector<uint8_t>)> onPreview;
+    // The device already has a picture of its window: the first one is kept.
+    std::function<bool()> hasPreview;
     std::function<void(bool)> onOpenChanged;
     // Effects only: the host dry/wet the window's Mix strip reads and sets (0..1).
     std::function<float()> getMix;
@@ -100,6 +102,7 @@ struct EditorHost {
   private:
     void applyOpenState(bool nowOpen);
     void snapshot();
+    void snapshotSoon(int attempt);
     std::atomic<bool> open_{false};
     std::atomic<void*> hwnd_{nullptr}; // the editor window's native handle, for isOpen from any thread
     std::shared_ptr<int> life_ = std::make_shared<int>(0); // expires with the host: guards delayed snapshots
