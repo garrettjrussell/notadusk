@@ -225,6 +225,8 @@ public sealed class Settings
     public bool BrowserPreviewAuto { get; set; } = true;
     /// <summary>Files tab player: loop the audition until stopped.</summary>
     public bool BrowserPreviewLoop { get; set; }
+    /// <summary>The Browser preview plays loops at the song's tempo (notadusk).</summary>
+    public bool BrowserPreviewSync { get; set; } = true;
     /// <summary>Files tab player: fader position 0..1 (gain = v², so 0.7 ≈ −6 dB, 1 = 0 dB).</summary>
     public double BrowserPreviewVolume { get; set; } = 0.7;
     /// <summary>Browser player: the demo track effect presets are heard through — a track id

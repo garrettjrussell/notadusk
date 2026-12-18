@@ -210,6 +210,7 @@ public sealed class ProjectService
                     else
                     {
                         instDto.PluginId = pid;
+                        instDto.PluginGain = CapturePluginGain(engine, ti.Id, -1);
                         instDto.State = RegisterBlob(doc, engine.GetPluginState(ti.Id, -1, includeEditorPreviews));
                     }
                 }
@@ -612,6 +613,10 @@ public sealed class ProjectService
             engine.SetDevicePresetTag(trackId, surface, index, tag.Id, tag.Name, tag.Loaded.Length > 0 ? tag.Loaded : null);
     }
 
+    // Null at 0 dB, so a project that never touched it saves as before.
+    private static float? CapturePluginGain(IAudioEngine engine, int trackId, int device)
+        => engine.DevicePluginGain(trackId, device) is var db && float.IsFinite(db) && Math.Abs(db) >= 0.005f ? db : null;
+
     private static List<DeviceDto> CaptureDevices(IAudioEngine engine, int trackId, ProjectDocument doc,
                                                   Dictionary<int, int> idToIndex, List<string> warnings, string label,
                                                   bool includeEditorPreviews)
@@ -634,6 +639,7 @@ public sealed class ProjectService
             dev.SidechainTapPre = engine.DeviceSidechainTapPre(trackId, d);
             float pluginMix = engine.DevicePluginMix(trackId, d);
             dev.PluginMix = pluginMix is >= 0f and < 0.9995f ? pluginMix : null;
+            if (bk < 0) dev.PluginGain = CapturePluginGain(engine, trackId, d);
             if (bk < 0) // hosted plugin
             {
                 string pid = engine.TrackDevicePluginId(trackId, d);
@@ -759,6 +765,7 @@ public sealed class ProjectService
             engine.SetDeviceSidechainMix(trackId, di, d.SidechainMix);
             engine.SetDeviceSidechainTapPre(trackId, di, d.SidechainTapPre);
             if (d.PluginMix is float pluginMix) engine.SetDevicePluginMix(trackId, di, pluginMix);
+            if (d.PluginGain is float pluginGain) engine.SetDevicePluginGain(trackId, di, pluginGain);
         }
     }
 
@@ -888,10 +895,14 @@ public sealed class ProjectService
                         warnings.Add($"Plugin instrument \"{pid}\" isn't installed — using an empty Volt track.");
                         id = engine.AddVoltSynthTrack();
                     }
-                    else if (t.Instrument.State is { } stateRel)
+                    else
                     {
-                        var blob = ReadBlob(bundleDir, stateRel);
-                        if (blob.Length > 0) engine.SetPluginState(id, -1, blob);
+                        if (t.Instrument.State is { } stateRel)
+                        {
+                            var blob = ReadBlob(bundleDir, stateRel);
+                            if (blob.Length > 0) engine.SetPluginState(id, -1, blob);
+                        }
+                        if (t.Instrument.PluginGain is float instrumentGain) engine.SetDevicePluginGain(id, -1, instrumentGain);
                     }
                 }
                 else if (t.Instrument is { Kind: 3 or 4 })   // Instrument / Drum Rack: the blob rebuilds every chain/pad

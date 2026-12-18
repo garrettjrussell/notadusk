@@ -901,6 +901,14 @@ NOTA_API int64_t nota_audio_import_peak_table(const NotaAudioImport* job, float*
 NOTA_API int32_t nota_audio_import_seed_peak_table(NotaAudioImport* job, const float* table, int64_t count);
 /* Tempo of the whole file once done (0 = not detectable). */
 NOTA_API double nota_audio_import_detect_tempo(const NotaAudioImport* job);
+/* notadusk: a copy of a finished import stretched from source_bpm to target_bpm, pitch kept,
+ * at device_rate — for the Browser preview to play at the song's tempo. Any thread. Returns
+ * the copy's frames, 0 when it can't (not done, no tempo, longer than max_seconds). */
+NOTA_API int64_t nota_audio_import_stretch(
+    NotaAudioImport* job, double source_bpm, double target_bpm, double device_rate, double max_seconds);
+/* UI thread: keeps the stretched copy in the preview cache under key (play it with
+ * nota_engine_preview_cached_at, check with nota_engine_audition_cached). */
+NOTA_API NotaResult nota_engine_preview_store_stretch(NotaEngine* engine, const NotaAudioImport* job, const char* key);
 /* Places the finished import on a track (authoring thread; no disk I/O). Returns the clip
  * index, or -1. The job may be closed afterwards — the engine keeps its own reference. */
 NOTA_API int32_t nota_track_add_imported_clip(
@@ -2765,6 +2773,10 @@ NOTA_API float nota_device_sidechain_mix(const NotaEngine* engine, int32_t track
 /* Host dry/wet of a hosted plug-in effect (0 = dry, 1 = wet; default 1). Other devices ignore it. */
 NOTA_API void nota_device_set_plugin_mix(NotaEngine* engine, int32_t track_id, int32_t device_index, float mix);
 NOTA_API float nota_device_plugin_mix(const NotaEngine* engine, int32_t track_id, int32_t device_index);
+/* Host output gain of a hosted plug-in in dB, -24..24 (default 0), after its dry/wet;
+ * device_index -1 = the track's instrument. Other devices ignore it. */
+NOTA_API void nota_device_set_plugin_gain(NotaEngine* engine, int32_t track_id, int32_t device_index, float gain_db);
+NOTA_API float nota_device_plugin_gain(const NotaEngine* engine, int32_t track_id, int32_t device_index);
 NOTA_API void nota_device_set_sidechain_tap_pre(
     NotaEngine* engine, int32_t track_id, int32_t device_index, int32_t pre);
 NOTA_API int32_t nota_device_sidechain_tap_pre(const NotaEngine* engine, int32_t track_id, int32_t device_index);

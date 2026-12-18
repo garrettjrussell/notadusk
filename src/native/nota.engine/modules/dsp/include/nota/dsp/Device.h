@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -226,6 +227,15 @@ class NOTA_DSP_API Device {
     float pluginMix() const noexcept { return pluginMix_.load(std::memory_order_relaxed); }
     void setPluginMix(float m) noexcept { pluginMix_.store(std::clamp(m, 0.0f, 1.0f), std::memory_order_relaxed); }
 
+    // Host-side output gain for a hosted plug-in, in dB (0 = untouched), after its dry/wet and
+    // apart from every other gain. Devices that have no host gain stage ignore it.
+    static constexpr float kMaxPluginGainDb = 24.0f;
+    float pluginGainDb() const noexcept { return pluginGainDb_.load(std::memory_order_relaxed); }
+    void setPluginGainDb(float db) noexcept {
+        if (std::isfinite(db))
+            pluginGainDb_.store(std::clamp(db, -kMaxPluginGainDb, kMaxPluginGainDb), std::memory_order_relaxed);
+    }
+
     bool folded() const noexcept { return folded_; }
     void setFolded(bool f) noexcept { folded_ = f; }
 
@@ -253,6 +263,7 @@ class NOTA_DSP_API Device {
     std::atomic<bool> countedNeverSleep_{false};
     std::atomic<bool> bypassed_{false};
     std::atomic<float> pluginMix_{1.0f};
+    std::atomic<float> pluginGainDb_{0.0f};
     bool folded_ = false;
     int32_t presetTag_ = 0;
     EditorPreview preview_;

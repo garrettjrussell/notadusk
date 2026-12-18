@@ -10,6 +10,8 @@
 #include "nota/media/AudioImport.h"
 #include "nota/media/SampleAnalysis.h"
 #include "nota/media/SampleBuffer.h"
+#include "nota/media/Warp.h"
+#include <cmath>
 
 #include <algorithm>
 #include <cstdint>
@@ -22,6 +24,7 @@
 
 struct NotaAudioImport {
     std::unique_ptr<nota::media::AudioImportJob> job;
+    std::shared_ptr<nota::media::SampleBuffer> stretched; // nota_audio_import_stretch's copy
 };
 
 namespace nota::c_abi {
@@ -119,6 +122,42 @@ int32_t nota_audio_import_seed_peak_table(NotaAudioImport* job, const float* tab
 
 double nota_audio_import_detect_tempo(const NotaAudioImport* job) {
     return (job && job->job) ? job->job->detectTempo() : 0.0;
+}
+
+int64_t nota_audio_import_stretch(
+    NotaAudioImport* job, double source_bpm, double target_bpm, double device_rate, double max_seconds) {
+    if (!job || !job->job || !job->job->done() || !job->job->buffer()) return 0;
+    const auto& src = *job->job->buffer();
+    if (src.empty() || src.sourceSampleRate <= 0.0 || !(source_bpm > 0.0) || !(target_bpm > 0.0) ||
+        !(device_rate > 0.0))
+        return 0;
+    // The whole file as one stretch: its length in beats at its own tempo, played at the target.
+    const double beats = static_cast<double>(src.frames) / src.sourceSampleRate * source_bpm / 60.0;
+    const double spb = device_rate * 60.0 / target_bpm;
+    const int64_t frames = std::llround(beats * spb);
+    if (frames <= 0 || static_cast<double>(frames) > max_seconds * device_rate) return 0;
+    auto out = std::make_shared<nota::media::SampleBuffer>();
+    out->channels = 2;
+    out->frames = frames;
+    out->sourceSampleRate = device_rate;
+    out->samples.assign(static_cast<size_t>(frames) * 2, 0.0f);
+    const std::vector<nota::media::WarpMarker> markers{{0.0, 0.0}, {static_cast<double>(src.frames), beats}};
+    nota::media::ClipWarpStream st;
+    st.configure(src.channels, nota::media::WarpMode::Complex, 0.0f, src.sourceSampleRate, device_rate);
+    constexpr int64_t kChunk = 16384; // the stream's largest block
+    for (int64_t off = 0; off < frames; off += kChunk) {
+        const int32_t n = static_cast<int32_t>(std::min(kChunk, frames - off));
+        st.render(
+            out->samples.data() + off * 2, n, static_cast<double>(off), markers, beats, src, spb, device_rate, 1.0f);
+    }
+    job->stretched = std::move(out);
+    return frames;
+}
+
+NotaResult nota_engine_preview_store_stretch(NotaEngine* e, const NotaAudioImport* job, const char* key) {
+    if (!e || !job || !job->stretched || !key) return NOTA_ERR_INVALID_ARG;
+    nota::c_abi::eng(e).preview().storeAudition(key, job->stretched);
+    return NOTA_OK;
 }
 
 int32_t nota_track_add_imported_clip(NotaEngine* e, int32_t track_id, const NotaAudioImport* job, double start_beat) {

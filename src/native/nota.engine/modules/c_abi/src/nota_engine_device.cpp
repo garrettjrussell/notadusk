@@ -655,6 +655,14 @@ void nota_device_set_plugin_mix(NotaEngine* e, int32_t track_id, int32_t device_
     if (e) nota::c_abi::trackHandle(nota::c_abi::eng(e), track_id).devices().device(device_index).setPluginMix(mix);
 }
 
+void nota_device_set_plugin_gain(NotaEngine* e, int32_t track_id, int32_t device_index, float gain_db) {
+    if (e) nota::c_abi::deviceOrInst(nota::c_abi::eng(e), track_id, device_index).setPluginGain(gain_db);
+}
+
+float nota_device_plugin_gain(const NotaEngine* e, int32_t track_id, int32_t device_index) {
+    return e ? nota::c_abi::deviceOrInst(nota::c_abi::ceng(e), track_id, device_index).pluginGain() : 0.0f;
+}
+
 float nota_device_plugin_mix(const NotaEngine* e, int32_t track_id, int32_t device_index) {
     return e ? nota::c_abi::trackHandle(nota::c_abi::ceng(e), track_id).devices().device(device_index).pluginMix()
              : 1.0f;

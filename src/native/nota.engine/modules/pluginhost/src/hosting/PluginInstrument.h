@@ -133,6 +133,7 @@ class PluginInstrument final : public dsp::Instrument, private IHostedPluginList
     int32_t activeStorageChans_ = 0;
     std::vector<float> spare_;
     bool stereoOut_ = true;
+    HostGain gain_;
     int32_t chanFloor_ = 0;
     std::vector<dsp::HostedMidiEvent> pending_;
     std::vector<dsp::HostedMidiEvent> piece_;

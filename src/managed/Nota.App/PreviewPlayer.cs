@@ -34,6 +34,8 @@ using Avalonia.Threading;
 using Nota.Application;
 using Nota.Presentation;
 using Nota.Application.Localization;
+using Nota.Application.Samples;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Nota.App;
 
@@ -43,7 +45,8 @@ public sealed class PreviewPlayer : UserControl
 
     private readonly TextBlock _name, _meta, _timeNow, _timeTotal;
     private readonly PreviewWaveform _wave;
-    private readonly Border _playBtn, _loopBtn, _autoBtn, _sourceBtn;
+    private readonly Border _playBtn, _loopBtn, _autoBtn, _sourceBtn, _syncBtn;
+    private readonly TextBlock _syncText;
     private readonly Glyph _playGlyph, _stopGlyph, _loopIcon, _volWaves;
     private readonly Ellipse _autoDot;
     private readonly TextBlock _autoText, _sourceText;
@@ -71,6 +74,18 @@ public sealed class PreviewPlayer : UserControl
     private bool _autoFiles = true, _autoPresets, _filesContext = true;
     private bool _auto => _filesContext ? _autoFiles : _autoPresets;
     private int _loadGen;
+
+    // Sync (notadusk): loops play stretched to the song's tempo, pitch kept. While a stretched
+    // copy plays, _syncFrom / _syncTo are the sample's and the song's tempo (file seconds per
+    // played second = _syncTo / _syncFrom); 0 while the file plays as it is.
+    private const double MaxSyncSeconds = 120;   // longer files play as they are
+    private bool _sync = true;
+    private double _syncFrom, _syncTo;
+    private double _playBpm;                     // the song tempo when this playback started
+    private double _tempoSeen; private long _tempoSeenAt;
+    private int _syncGen;                        // bumped to drop a stretch in flight
+    private readonly HashSet<string> _syncNone = new(StringComparer.Ordinal);   // no tempo, or too long
+    private static ISampleIndex? SampleIndex => App.Services?.GetService<ISampleIndex>();
 
     // Decoded overviews by path (samples) or audition key (presets), so arrowing back through
     // a list doesn't re-decode or re-render.
@@ -163,6 +178,13 @@ public sealed class PreviewPlayer : UserControl
         ToolTip.SetTip(_loopBtn, Loc.T("common.loop"));
         _loopBtn.PointerPressed += (_, e) => { if (IsLeft(e)) { SetLoop(!_loop, persist: true); e.Handled = true; } };
 
+        _syncText = new TextBlock { Text = Loc.T("preview_player.sync"), FontSize = 9, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        _syncBtn = Chip(_syncText, double.NaN, 22, 4);
+        _syncBtn.Padding = new Thickness(7, 0);
+        _syncBtn.Margin = new Thickness(0, 0, 6, 0);
+        ToolTip.SetTip(_syncBtn, Loc.T("preview_player.sync_tip"));
+        _syncBtn.PointerPressed += (_, e) => { if (IsLeft(e)) { SetSync(!_sync, persist: true); e.Handled = true; } };
+
         _autoDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center };
         _autoText = new TextBlock { Text = Loc.T("common.auto"), FontSize = 9, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _autoBtn = Chip(new StackPanel
@@ -206,6 +228,7 @@ public sealed class PreviewPlayer : UserControl
         DockPanel.SetDock(vol, Dock.Right);
         DockPanel.SetDock(_autoBtn, Dock.Right);
         DockPanel.SetDock(_loopBtn, Dock.Right);
+        DockPanel.SetDock(_syncBtn, Dock.Right);
         DockPanel.SetDock(_sourceBtn, Dock.Right);
         _autoBtn.Margin = new Thickness(6, 0);
         controls.Children.Add(_playBtn);
@@ -213,6 +236,7 @@ public sealed class PreviewPlayer : UserControl
         controls.Children.Add(vol);
         controls.Children.Add(_autoBtn);
         controls.Children.Add(_loopBtn);
+        controls.Children.Add(_syncBtn);
         controls.Children.Add(_sourceBtn);
 
         Content = new Border
@@ -255,6 +279,7 @@ public sealed class PreviewPlayer : UserControl
         _autoPresets = settings.Current.BrowserPresetPreviewAuto;
         SetAuto(_auto, persist: false);
         SetLoop(settings.Current.BrowserPreviewLoop, persist: false);
+        SetSync(settings.Current.BrowserPreviewSync, persist: false);
         ApplyVolume(Math.Clamp(settings.Current.BrowserPreviewVolume, 0, 1), persist: false);
         var track = settings.Current.BrowserPreviewFxTrack;
         _fxTrack = track == AuditionTrackIds.Sample || audition.Tracks.Any(t => t.Id == track) ? track : AuditionTrackIds.Auto;
@@ -278,6 +303,7 @@ public sealed class PreviewPlayer : UserControl
             && item.BuiltinKind == _item.BuiltinKind) { Prefetch(); return; }
 
         bool wasPlaying = _playing;
+        _syncGen++;
         _item = item;
         _plan = null;
         _pos = 0;
@@ -390,7 +416,28 @@ public sealed class PreviewPlayer : UserControl
                     return;
                 }
             }
-            else _engine.PreviewFileAt(_item.Path, Math.Max(0, from));
+            else if (SyncFor(_item.Path) is { } s)
+            {
+                _syncGen++;
+                _playBpm = s.To;
+                if (s.Key.Length == 0 || !_engine.PreviewAuditionAt(s.Key, Math.Max(0, from) * s.From / s.To))
+                {
+                    // Not stretched yet: play once the copy is made (a loop takes a moment).
+                    if (_playing) Stop();
+                    StartStretch(_item.Path, s.From, s.To, from);
+                    Refresh();
+                    return;
+                }
+                _syncFrom = s.From;
+                _syncTo = s.To;
+            }
+            else
+            {
+                _syncGen++;
+                _syncFrom = _syncTo = 0;
+                _playBpm = _engine.Bpm;
+                _engine.PreviewFileAt(_item.Path, Math.Max(0, from));
+            }
             _playing = true;
             _pos = from;
             _poll.Start();
@@ -407,6 +454,8 @@ public sealed class PreviewPlayer : UserControl
     private void Stop()
     {
         try { _engine?.StopPreview(); } catch { /* engine gone */ }
+        _syncGen++;
+        _syncFrom = _syncTo = 0;
         _playing = false;
         _pos = 0;
         _poll.Stop();
@@ -427,7 +476,14 @@ public sealed class PreviewPlayer : UserControl
         }
         else
         {
-            _pos = _engine.PreviewPosition;
+            _pos = _syncTo > 0 ? _engine.PreviewPosition * _syncTo / _syncFrom : _engine.PreviewPosition;
+            // The song's tempo moved: once it settles, carry on from here at the new one.
+            if (_sync && _plan is null && _item is { Kind: BrowserItemKind.Sample } && Math.Abs(_engine.Bpm - _playBpm) > 0.01)
+            {
+                long now = Environment.TickCount64;
+                if (Math.Abs(_engine.Bpm - _tempoSeen) > 0.01) { _tempoSeen = _engine.Bpm; _tempoSeenAt = now; }
+                else if (now - _tempoSeenAt > 250) { Play(_pos); return; }
+            }
             if (_spectrum) _wave.FeedSpectrum(_engine, _engine.SampleRate);
         }
         Refresh();
@@ -441,6 +497,75 @@ public sealed class PreviewPlayer : UserControl
         _loopBtn.BorderBrush = on ? NotaPalette.Accent : NotaPalette.Seam;
         _loopIcon.Foreground = on ? NotaPalette.TextOnAccent : NotaPalette.TextTertiary;
         if (persist && _settings is not null) { _settings.Current.BrowserPreviewLoop = on; _settings.Save(); }
+    }
+
+    private void SetSync(bool on, bool persist)
+    {
+        _sync = on;
+        _syncBtn.Background = on ? NotaPalette.Accent : Brushes.Transparent;
+        _syncBtn.BorderBrush = on ? NotaPalette.Accent : NotaPalette.Seam;
+        _syncText.Foreground = on ? NotaPalette.TextOnAccent : NotaPalette.TextMuted;
+        if (persist && _settings is not null) { _settings.Current.BrowserPreviewSync = on; _settings.Save(); }
+        if (persist && _playing && _plan is null) Play(_pos);   // switch what is heard, from here
+    }
+
+    // The stretch to play the sample with: its cache key and the two tempos. Null = play the
+    // file as it is (Sync off, a one-shot, no tempo, already at the song's). An empty key means
+    // the sample isn't analysed yet: the stretch job measures it.
+    private (string Key, double From, double To)? SyncFor(string path)
+    {
+        if (!_sync || _engine is null || _syncNone.Contains(path)) return null;
+        double to = _engine.Bpm;
+        if (!(to > 0)) return null;
+        var info = SampleIndex?.Get(path);
+        if (info is null) return ("", 0, to);
+        if (info.Kind == SampleKind.OneShot || !(info.Bpm > 0) || Math.Abs(to / info.Bpm - 1) < 0.0005) return null;
+        return (SyncKey(path, info.Bpm, to), info.Bpm, to);
+    }
+
+    private static string SyncKey(string path, double from, double to)
+        => "sync|" + BitConverter.DoubleToInt64Bits(from) + "|" + BitConverter.DoubleToInt64Bits(to) + "|" + path;
+
+    // Decodes and stretches off the UI thread, then plays from `from` (file seconds) if the
+    // selection is still this sample. A file with no tempo (or too long) plays as it is.
+    private void StartStretch(string path, double from, double to, double at)
+    {
+        var engine = _engine;
+        if (engine is null) return;
+        int gen = _syncGen;
+        var index = SampleIndex;
+        // The copy carries its own rate: the preview voice resamples it to the device.
+        double rate = engine.SampleRate > 0 ? engine.SampleRate : 48000;
+        Task.Run(() =>
+        {
+            IAudioImport? job = null;
+            double bpm = from;
+            bool ok = false;
+            try
+            {
+                if (bpm <= 0) bpm = index?.GetOrAnalyze(path) is { Kind: not SampleKind.OneShot, Bpm: > 0 } info ? info.Bpm : 0;
+                if (bpm > 0 && Math.Abs(to / bpm - 1) >= 0.0005 && (job = engine.OpenAudioImport(path)) is not null)
+                {
+                    int r;
+                    while ((r = job.Step(1 << 18)) > 0)
+                        if (Volatile.Read(ref _syncGen) != gen) break;
+                    ok = r == 0 && Volatile.Read(ref _syncGen) == gen && job.StretchForPreview(bpm, to, rate, MaxSyncSeconds);
+                }
+            }
+            catch { ok = false; }
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    if (gen != _syncGen || _item?.Path != path) return;
+                    if (ok) engine.StorePreviewStretch(job!, SyncKey(path, bpm, to));
+                    else if (bpm <= 0 || Math.Abs(to / bpm - 1) >= 0.0005) _syncNone.Add(path);
+                    Play(at);
+                }
+                catch { }
+                finally { job?.Dispose(); }
+            });
+        });
     }
 
     private void SetAuto(bool on, bool persist)
@@ -613,13 +738,15 @@ public sealed class PreviewPlayer : UserControl
         double total = 3 + TextW(_timeTotal.Text ?? "", NotaFonts.Measure, 10);
         double autoFull = 2 + 7 + 6 + 5 + TextW(Loc.T("common.auto"), NotaFonts.SansSemiBold, 10) + 7, autoDot = 22;
         double volFull = 12 + 5 + 46, volIcon = 22, loop = 22 + gap;
+        bool syncShown = _plan is null && _item is { Kind: BrowserItemKind.Sample };
+        double sync = syncShown ? 7 + TextW(_syncText.Text ?? "", NotaFonts.SansSemiBold, 10) + 7 + gap : 0;
         double source = _sourceBtn.IsVisible ? 2 + 14 + 5 + 6 + TextW(_sourceText.Text ?? "", NotaFonts.SansSemiBold, 10) + gap : 0;
 
         int level = 0;
         for (; level < 5; level++)
         {
             double left = 28 + gap + now + (level < 2 ? total : 0);
-            double right = source + (level < 4 ? loop : 0) + gap + (level < 1 ? autoFull : autoDot) + gap + (level < 3 ? volFull : volIcon);
+            double right = source + (level < 4 ? loop + sync : 0) + gap + (level < 1 ? autoFull : autoDot) + gap + (level < 3 ? volFull : volIcon);
             if (left + minMiddle + right <= avail) break;
         }
         _autoText.IsVisible = level < 1;
@@ -631,6 +758,7 @@ public sealed class PreviewPlayer : UserControl
         _volIconBtn.Width = _volCompact ? volIcon : 12;
         _volIconBtn.Cursor = _volCompact ? HandCursor : Cursor.Default;
         _loopBtn.IsVisible = level < 4;
+        _syncBtn.IsVisible = syncShown && level < 4;
         _time.IsVisible = level < 5;
     }
 

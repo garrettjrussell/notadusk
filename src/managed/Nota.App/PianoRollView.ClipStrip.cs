@@ -201,11 +201,5 @@ public sealed partial class PianoRollView
                 return;
             }
         }
-
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-        {
-            _o.RouteWheel(e, e.GetPosition(this).X);
-            base.OnPointerWheelChanged(e);
-        }
     }
 }

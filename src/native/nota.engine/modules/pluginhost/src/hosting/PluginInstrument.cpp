@@ -59,6 +59,8 @@ PluginInstrument::PluginInstrument(const dsp::PluginDescriptor& desc, double sr,
                             std::vector<uint8_t> jpeg) { editorPreview = dsp::EditorPreview::make(std::move(jpeg)); };
     editor_.hasPreview = [this] { return !editorPreview.empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
+    editor_.controls.getGain = [this] { return pluginGainDb(); };
+    editor_.controls.setGain = [this](float db) { setPluginGainDb(db); };
     if (desc.name.empty() && desc.identifier.empty()) return;
     startLoad();
 }
@@ -267,7 +269,10 @@ bool PluginInstrument::renderPiece(float* out, int32_t frames, const std::vector
     const bool silent =
         dsp::SilenceGate::isBufferSilent(l, frames, dsp::SilenceGate::kDefaultReleaseThreshold) &&
         (!stereoOut_ || dsp::SilenceGate::isBufferSilent(r, frames, dsp::SilenceGate::kDefaultReleaseThreshold));
-    math::interleaveAdd(out, l, r, frames);
+    gain_.run(pluginGainDb(), frames, false, [out, l, r](int32_t i, float g) {
+        out[i * 2] += l[i] * g;
+        out[i * 2 + 1] += r[i] * g;
+    });
     return silent;
 }
 
@@ -368,6 +373,7 @@ std::shared_ptr<dsp::Instrument> PluginInstrument::clone() const {
     const auto st = getState();
     if (!st.empty()) c->setState(st.data(), static_cast<int32_t>(st.size()));
     c->setSleepMode(sleepMode());
+    c->setPluginGainDb(pluginGainDb());
     return c;
 }
 
@@ -385,6 +391,7 @@ void PluginInstrument::onGestureEnd(int32_t index) {
 }
 
 void PluginInstrument::prepare(double sr) {
+    gain_.reset();
     plugin_->configureBuses(false);
     processBuffer_.prepare(plugin_->paramCount());
     plugin_->prepare(sr, HostedProcessBuffer::framesPerCall);

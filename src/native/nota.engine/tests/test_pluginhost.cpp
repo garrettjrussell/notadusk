@@ -322,6 +322,38 @@ void testInjectedCustomBackendWithoutSdkCoupling() {
     NOTA_CHECK(fxBuf[0] == 0.0f);
     NOTA_CHECK(std::abs(fxBuf[2 * static_cast<size_t>(adapterLatency)] - 0.2f) < 1e-5f);
 
+    // The host gain: +6 dB / -6 dB after the plug-in, gliding there over one block, kept by a clone
+    // and held to its range; 0 dB leaves the sound alone (above).
+    const size_t settled = 2 * 200;
+    std::vector<float> gBuf(2 * 256, 0.8f);
+    fx->setPluginGainDb(6.0f);
+    fx->process(gBuf.data(), 256);
+    NOTA_CHECK(std::abs(gBuf[0]) < 0.41f);
+    std::fill(gBuf.begin(), gBuf.end(), 0.8f);
+    fx->process(gBuf.data(), 256);
+    NOTA_CHECK(std::abs(gBuf[settled] - 0.2f * 1.99526f) < 1e-4f);
+    NOTA_CHECK(std::abs(gBuf[settled + 1] - 0.2f * 1.99526f) < 1e-4f);
+    fx->setPluginMix(0.0f); // after the dry/wet: the dry signal takes it too
+    for (int pass = 0; pass < 2; ++pass) {
+        std::fill(gBuf.begin(), gBuf.end(), 0.8f);
+        fx->process(gBuf.data(), 256);
+    }
+    NOTA_CHECK(std::abs(gBuf[settled] - 0.8f * 1.99526f) < 1e-4f);
+    auto fxClone = fx->clone();
+    NOTA_CHECK(fxClone != nullptr && fxClone->pluginGainDb() == 6.0f);
+    fx->setPluginGainDb(100.0f);
+    NOTA_CHECK(fx->pluginGainDb() == 24.0f);
+
+    inst->pluginParamSet(0, 0.5f); // 0.1 while a note sounds
+    inst->setPluginGainDb(-6.0f);
+    for (int pass = 0; pass < 2; ++pass) {
+        std::fill(audio.begin(), audio.end(), 0.3f);
+        inst->render(audio.data(), 256);
+    }
+    NOTA_CHECK(std::abs(audio[settled] - (0.3f + 0.1f * 0.501187f)) < 1e-4f); // only its own sound
+    auto instClone = inst->clone();
+    NOTA_CHECK(instClone != nullptr && instClone->pluginGainDb() == -6.0f);
+
     if (hasDesktopDisplay()) {
         MockClapInstance::EditorCounters counters;
         nota::pluginhost::PluginHostBackendRegistry edRegistry;

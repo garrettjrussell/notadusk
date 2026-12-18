@@ -34,11 +34,7 @@ PluginEffect::PluginEffect(std::unique_ptr<IHostedPluginInstance> p, double sr, 
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
     editor_.hasPreview = [this] { return !editorPreview().empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
-    editor_.getMix = [this] { return pluginMix(); };
-    editor_.setMix = [this](float m) {
-        setPluginMix(m);
-        gate_.wake();
-    };
+    hookEditorControls();
     sr_ = sr;
     requestedBlock_ = maxBlock;
     maxBlock_ = std::min(maxBlock, kPluginMaxBlock);
@@ -52,16 +48,25 @@ PluginEffect::PluginEffect(const dsp::PluginDescriptor& desc, double sr, int32_t
                             std::vector<uint8_t> jpeg) { setEditorPreview(dsp::EditorPreview::make(std::move(jpeg))); };
     editor_.hasPreview = [this] { return !editorPreview().empty(); };
     editor_.onOpenChanged = [this](bool open) { gate_.setHoldAwake(open); };
-    editor_.getMix = [this] { return pluginMix(); };
-    editor_.setMix = [this](float m) {
-        setPluginMix(m);
-        gate_.wake();
-    };
+    hookEditorControls();
     name_ = desc.name;
     sr_ = sr;
     requestedBlock_ = maxBlock;
     maxBlock_ = std::min(maxBlock, kPluginMaxBlock);
     startLoad();
+}
+
+void PluginEffect::hookEditorControls() {
+    editor_.controls.getMix = [this] { return pluginMix(); };
+    editor_.controls.setMix = [this](float m) {
+        setPluginMix(m);
+        gate_.wake();
+    };
+    editor_.controls.getGain = [this] { return pluginGainDb(); };
+    editor_.controls.setGain = [this](float db) {
+        setPluginGainDb(db);
+        gate_.wake();
+    };
 }
 
 void PluginEffect::startLoad() {
@@ -133,6 +138,7 @@ void PluginEffect::setSampleRate(double sr, int32_t maxBlock) {
         HostedProcessBuffer::framesPerCall + static_cast<size_t>(std::max(0, plugin_->latencySamples())) + kDryHeadroom,
         DryFrame{0.0f, 0.0f, std::clamp(sidechainMix() * pluginMix(), 0.0f, 1.0f)});
     dryPosition_ = 0;
+    gain_.reset();
     processBuffer_.prepare(plugin_->paramCount());
     plugin_->prepare(sr, HostedProcessBuffer::framesPerCall);
     hasSidechain_ = plugin_->hasSidechain();
@@ -278,7 +284,13 @@ bool PluginEffect::processPiece(float* buf, int32_t frames, const float* scBuf, 
     const float* orr = nullptr;
     invokePluginBlock(frames, scBuf, scFrames, ptrs, ol, orr);
     mixDelayedDry(buf, buf + 1, 2, ol, orr, frames);
-    return dsp::SilenceGate::isBufferSilent(buf, frames * 2, dsp::SilenceGate::kDefaultReleaseThreshold);
+    // Before the gain: turned right down, a ringing plug-in must not look silent and go to sleep.
+    const bool silent = dsp::SilenceGate::isBufferSilent(buf, frames * 2, dsp::SilenceGate::kDefaultReleaseThreshold);
+    gain_.run(pluginGainDb(), frames, true, [buf](int32_t i, float g) {
+        buf[i * 2] *= g;
+        buf[i * 2 + 1] *= g;
+    });
+    return silent;
 }
 
 bool PluginEffect::processPlanarPiece(float* dstL, float* dstR, int32_t frames, const float* scBuf, int32_t scFrames) {
@@ -297,8 +309,13 @@ bool PluginEffect::processPlanarPiece(float* dstL, float* dstR, int32_t frames, 
     const float* orr = nullptr;
     invokePluginBlock(frames, scBuf, scFrames, ptrs, ol, orr);
     mixDelayedDry(dstL, dstR, 1, ol, orr, frames);
-    return dsp::SilenceGate::isBufferSilent(dstL, frames, dsp::SilenceGate::kDefaultReleaseThreshold) &&
-           dsp::SilenceGate::isBufferSilent(dstR, frames, dsp::SilenceGate::kDefaultReleaseThreshold);
+    const bool silent = dsp::SilenceGate::isBufferSilent(dstL, frames, dsp::SilenceGate::kDefaultReleaseThreshold) &&
+                        dsp::SilenceGate::isBufferSilent(dstR, frames, dsp::SilenceGate::kDefaultReleaseThreshold);
+    gain_.run(pluginGainDb(), frames, true, [dstL, dstR](int32_t i, float g) {
+        dstL[i] *= g;
+        dstR[i] *= g;
+    });
+    return silent;
 }
 
 void PluginEffect::openEditor() {
@@ -408,6 +425,7 @@ std::shared_ptr<dsp::Device> PluginEffect::clone() const {
     c->setSidechainGainDb(sidechainGainDb());
     c->setSidechainMix(sidechainMix());
     c->setPluginMix(pluginMix());
+    c->setPluginGainDb(pluginGainDb());
     c->setSidechainSourceTrackId(sidechainSourceTrackId());
     return c;
 }

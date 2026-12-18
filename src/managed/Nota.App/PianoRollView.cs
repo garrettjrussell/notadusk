@@ -8,7 +8,7 @@
 // share one time axis. Notes render in the track colour with opacity encoding
 // velocity; the selected note fills accent-bright. The control owns the note
 // list; every edit invokes Commit so the window pushes the set to the engine.
-// Rows zoom vertically (⌘⌥+wheel, drag on the keys, ⌥+pinch, ⇧F = Fit to notes);
+// Rows zoom vertically (⌘+wheel, drag on the keys, ⌥+pinch, ⇧F = Fit to notes);
 // the row height is per-clip view state like the horizontal zoom.
 // With note audition on (the clip editor's speaker chip, #46) a note sounds on the track's
 // instrument while it is placed, pressed or dragged; the keys column plays its keys (#47).
@@ -27,6 +27,7 @@ using Nota.App.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Nota.Application;
 using Nota.Application.Editing;
 using Nota.Application.Midi;
@@ -169,11 +170,11 @@ public sealed partial class PianoRollView : UserControl
     /// re-opens. Call before <see cref="SetNotes"/>.</summary>
     public void SetClipIdentity(int a, int b) => _clipKey = (a, b);
 
-    private const int MinPitch = 21, MaxPitch = 108;   // A0..C8 (88 keys)
+    private const int MinPitch = 0, MaxPitch = 127;   // every MIDI note, C-1..G9
     private const double KeysW = 48, RulerH = 24, VelH = 72;
 
     // Vertical zoom (specs/019-piano-roll-vertical-zoom): the row height is per-clip view
-    // state, driven by ⌘⌥+wheel, a drag on the keys, ⌥+pinch and Fit to notes.
+    // state, driven by ⌘+wheel, a drag on the keys, ⌥+pinch and Fit to notes.
     private const double MinRowH = 6, DefaultRowH = 12, MaxRowH = 36;
     // Full note labels need room for the 8pt mono name: below this height the
     // keys column falls back to C-only labels so zoomed-out rows stay legible.
@@ -446,9 +447,9 @@ public sealed partial class PianoRollView : UserControl
     {
         AddHandler(PointerPressedEvent, (_, e) => _navigationPointer = e.Pointer,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        // ⌘ / Ctrl + vertical wheel zooms the rows wherever the pointer is in the editor (ruler,
-        // clip strip, velocity / controller lanes, automation overlay), like the arrangement.
-        AddHandler(PointerWheelChangedEvent, OnRowZoomWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // One wheel handler for the whole editor (keys, notes, ruler, clip strip, velocity and
+        // controller lanes, automation overlay), with the arrangement's rules.
+        AddHandler(PointerWheelChangedEvent, OnNavigationWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // Clip the horizontally-scrolling lanes to their own column so notes / beat marks
         // scrolled past the left edge don't bleed over the fixed keyboard + label gutter.
         _ruler = new RulerLane(this) { ClipToBounds = true };
@@ -587,7 +588,7 @@ public sealed partial class PianoRollView : UserControl
             }
             _heldTimer.Start();
         };
-        DetachedFromVisualTree += (_, _) => { StopAudition(); _heldTimer?.Stop(); if (_held.Count > 0) { _held.Clear(); _keys.InvalidateVisual(); _gridControl.InvalidateVisual(); } };
+        DetachedFromVisualTree += (_, _) => { StopAudition(); StopRowZoom(); _heldTimer?.Stop(); if (_held.Count > 0) { _held.Clear(); _keys.InvalidateVisual(); _gridControl.InvalidateVisual(); } };
 
         // The grid setting (and Quantize step) is app-wide: follow it while on screen only —
         // a roll is rebuilt for every clip, so a lasting subscription would leak.
@@ -680,19 +681,81 @@ public sealed partial class PianoRollView : UserControl
 
     internal void ZoomRowsAt(double factor, double viewportY) => SetRowHeightAt(RowH * factor, viewportY);
 
-    private void OnRowZoomWheel(object? sender, PointerWheelEventArgs e)
+    // The wheel, by the arrangement's rules (HandleLaneWheel, OnTrackZoomWheel): plain scrolls up
+    // and down, ⌘ / Ctrl zooms the rows, ⇧ or a sideways swipe scrolls in time, ⌘⇧ zooms time at
+    // the pointer. ⌥ over a note steps its velocity.
+    private const double WheelZoomStep = 1.25;
+
+    private void OnNavigationWheel(object? sender, PointerWheelEventArgs e)
     {
         var mods = e.KeyModifiers;
-        if (!IsRowZoomWheel(mods) || (mods & KeyModifiers.Shift) != 0 || !WheelInput.IsVertical(e)) return;
+        bool primary = (mods & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool shift = (mods & KeyModifiers.Shift) != 0;
+        bool vertical = WheelInput.IsVertical(e);
+        double ppb = Math.Max(1e-6, PixelsPerBeat);
+        if (primary && !shift && vertical)
+        {
+            // Outside the note area (ruler, lanes below) anchor on the nearest visible edge.
+            double y = Math.Clamp(e.GetPosition(_bodyScroll).Y, 0, Math.Max(0, _bodyScroll.Viewport.Height));
+            ZoomRowsSmoothly(WheelInput.ZoomFactor(e.Delta.Y, WheelZoomStep), y);
+        }
+        else if (primary)
+            ZoomAt(WheelInput.ZoomFactor(e.Delta.Y, WheelZoomStep), XToBeat(Math.Max(0, e.GetPosition(_gridControl).X)));
+        else if (Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y))
+            ScrollByBeats(-WheelInput.Pixels(e.Delta.X) / ppb);
+        else if (shift)
+            ScrollByBeats(-WheelInput.Pixels(e.Delta.Y) / ppb);
+        else if ((mods & KeyModifiers.Alt) != 0 && _gridControl.WheelVelocityAt(e)) { }
+        else if (HasOwnScroller(e.Source as Visual)) return;   // a full clip strip / lane stack scrolls itself
+        else
+        {
+            double max = Math.Max(0, RangeH - _bodyScroll.Viewport.Height);
+            double from = _pendingVOffset ?? _bodyScroll.Offset.Y;
+            double to = Math.Clamp(from - e.Delta.Y * WheelScrollPixels, 0, max);
+            _pendingCenter = false;
+            if (_pendingVOffset is null) _bodyScroll.Offset = new Vector(_bodyScroll.Offset.X, to);
+            else { _pendingVOffset = to; ApplyPendingVOffset(); }   // the rows are still being resized
+        }
         e.Handled = true;
-        // Outside the note area (ruler, lanes below) anchor on the nearest visible edge.
-        double y = Math.Clamp(e.GetPosition(_bodyScroll).Y, 0, Math.Max(0, _bodyScroll.Viewport.Height));
-        ZoomRowsAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), y);
     }
 
-    /// <summary>⌘ / Ctrl + wheel: the vertical-zoom wheel (row height), with or without Alt.</summary>
-    private static bool IsRowZoomWheel(KeyModifiers m)
-        => (m & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+    private const double WheelScrollPixels = 50;   // one notch, as the arrangement's ScrollViewer
+
+    private bool HasOwnScroller(Visual? source)
+    {
+        for (var v = source; v is not null && v != this; v = v.GetVisualParent())
+            if (v is ScrollViewer sv && sv != _bodyScroll) return sv.Extent.Height > sv.Viewport.Height + 0.5;
+        return false;
+    }
+
+    // Row zoom glides over 120 ms, as track heights do: each notch retargets from what is on
+    // screen while the notches add up against the last target.
+    private const double RowZoomDurationMs = 120;
+    private DispatcherTimer? _rowZoomTimer;
+    private (double Start, double Target, double ViewportY, long Began) _rowZoom;
+
+    private void ZoomRowsSmoothly(double factor, double viewportY)
+    {
+        if (_gridControl.Dragging) return;
+        double from = _rowZoomTimer is { IsEnabled: true } ? _rowZoom.Target : RowH;
+        double target = Math.Clamp(from * factor, MinimumRowH, Math.Max(RowH, MaximumRowH));
+        if (target == from) return;
+        _rowZoom = (RowH, target, viewportY, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (_rowZoomTimer is null)
+        {
+            _rowZoomTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+            _rowZoomTimer.Tick += (_, _) =>
+            {
+                double t = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(_rowZoom.Began).TotalMilliseconds / RowZoomDurationMs);
+                double rest = 1 - t;
+                if (t >= 1) StopRowZoom();
+                SetRowHeightAt(t >= 1 ? _rowZoom.Target : _rowZoom.Start + (_rowZoom.Target - _rowZoom.Start) * (1 - rest * rest * rest), _rowZoom.ViewportY);
+            };
+        }
+        _rowZoomTimer.Start();
+    }
+
+    private void StopRowZoom() => _rowZoomTimer?.Stop();
 
     /// <summary>Fit to notes (⇧F): every note of the clip in view, one row of margin above
     /// and below, centred; an empty clip goes back to the default height around C5. Folded to a
@@ -1037,6 +1100,7 @@ public sealed partial class PianoRollView : UserControl
         bool saved = s_view.TryGetValue(_clipKey, out var vs) && vs.HasV;
         // The same clip reloaded (undo, a recording pass): a folded kit keeps the rows it has,
         // fitted or zoomed by hand. The saved height is the keyboard's, for unfolding.
+        StopRowZoom();   // it was aimed at the rows that were on screen
         bool reload = _clipKey.Item1 != int.MinValue && _clipKey == _loadedKey;
         _loadedKey = _clipKey;
         bool keepView = _keepViewOnLoad || _gridControl.HasValueDrag;
@@ -1939,22 +2003,6 @@ public sealed partial class PianoRollView : UserControl
             return n;
         }).ToList();
 
-    /// <summary>The ⌘/Ctrl-wheel zoom and Shift/horizontal-wheel scroll of the note grid, for an
-    /// overlay that sits on top of it. A vertical ⌘/Ctrl wheel never reaches here: OnRowZoomWheel
-    /// takes it first to zoom rows, leaving a sideways ⌘/Ctrl swipe to zoom time.</summary>
-    internal void RouteWheel(PointerWheelEventArgs e, double x)
-    {
-        var mods = e.KeyModifiers;
-        if ((mods & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
-            ZoomAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), XToBeat(x));
-        else if ((mods & KeyModifiers.Shift) != 0)
-            ScrollByBeats(-WheelInput.Pixels(e.Delta.Y) / Math.Max(1e-6, PixelsPerBeat));
-        else if (Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y))
-            ScrollByBeats(-WheelInput.Pixels(e.Delta.X) / Math.Max(1e-6, PixelsPerBeat));
-        else return;
-        e.Handled = true;
-    }
-
     /// <summary>Darkens everything outside the open clips and marks each covered stretch's
     /// edges with a line.</summary>
     private void DrawOutsideClip(DrawingContext ctx, double w, double h)
@@ -2447,16 +2495,6 @@ public sealed partial class PianoRollView : UserControl
             _press = Press.None;
             _o.StopAudition();
             Cursor = null;
-        }
-
-        // ⌘⌥+wheel zooms rows here too; any other wheel is left to the body ScrollViewer.
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-        {
-            if (IsRowZoomWheel(e.KeyModifiers))
-            {
-                _o.ZoomRowsAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), e.GetPosition(_o._bodyScroll).Y);
-                e.Handled = true;
-            }
         }
 
         protected override void OnPointerMoved(PointerEventArgs e)
@@ -3621,32 +3659,11 @@ public sealed partial class PianoRollView : UserControl
             _o.Changed?.Invoke();
         }
 
-        // ⌘/Ctrl+wheel zooms rows around the pitch under the cursor; Shift+wheel changes velocity over a note and scrolls
-        // horizontally elsewhere; plain wheel is left to the body ScrollViewer for vertical
-        // key navigation.
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+        // ⌥+wheel over a note steps its velocity (specs/063); false where there is none.
+        internal bool WheelVelocityAt(PointerWheelEventArgs e)
         {
-            var mods = e.KeyModifiers;
-            if (IsRowZoomWheel(mods))
-            {
-                _o.ZoomRowsAt(WheelInput.ZoomFactor(e.Delta.Y, 1.2), e.GetPosition(_o._bodyScroll).Y);
-                e.Handled = true;
-            }
-            else if ((mods & KeyModifiers.Shift) != 0)
-            {
-                // Over a note, Shift+wheel steps its velocity (specs/063); elsewhere it scrolls.
-                double d = Math.Abs(e.Delta.Y) >= Math.Abs(e.Delta.X) ? e.Delta.Y : e.Delta.X;
-                if (!_o.WheelVelocity(HitTest(e.GetPosition(this), out _), WheelInput.Notches(d)))
-                    _o.ScrollByBeats(-WheelInput.Pixels(e.Delta.Y) / _o.PixelsPerBeat);
-                e.Handled = true;
-            }
-            else if (Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y))
-            {
-                // Horizontal trackpad swipe → scroll the grid; plain vertical is left to the
-                // body ScrollViewer for key navigation.
-                _o.ScrollByBeats(-WheelInput.Pixels(e.Delta.X) / _o.PixelsPerBeat);
-                e.Handled = true;
-            }
+            var p = e.GetPosition(this);
+            return new Rect(Bounds.Size).Contains(p) && _o.WheelVelocity(HitTest(p, out _), WheelInput.Notches(e.Delta.Y));
         }
 
         // --- vertical auto-scroll: keep dragging notes past the viewport edges ---

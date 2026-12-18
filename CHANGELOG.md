@@ -23,6 +23,10 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 ## [Unreleased]
 
 ### Added
+- **Sync** in the Browser's preview strip plays loops at the song's tempo, pitch kept, and follows a tempo change while one plays. One-shots play as they are.
+- A **Gain** knob (-24 to +24 dB) on every hosted plug-in, instruments included: on its card and in its window's title bar. It comes after the plug-in and its Mix, apart from every other gain, and saves with the project.
+- Right-click a tag in the Browser to rename it in place or delete it, and Ctrl/Cmd-click tags to show the plug-ins of several at once.
+- Right-click an Arrangement MIDI clip to split it at the pointer, on the grid; Alt splits freely and Shift opens the clip's menu.
 - **Assistant with a language model** (#607). **Settings → Assistant model** connects the Assistant to an Ollama or OpenAI-compatible server (LM Studio, llama-server and others) by address and optional API key, kept in the system password store, and lists the server's models to pick from. Answers to questions come from the manual, with numbered citations and **Show me**; Nota falls back to manual search when the server is unreachable.
 - The Assistant keeps chats as sessions: start a new one, reopen or delete earlier ones from the panel's menu.
 - In **Act** mode the Assistant changes the project through Nota's own tools — adds and renames tracks, sets tempo, mixes, adds devices and more. Each tool call shows as a step you can expand; deleting anything waits for **Allow**, **Allow for this request** or **Deny**; one **Undo** takes a whole request back, and Undo during a request stops it. **Ask** mode only reads the project and explains how to do things; the chat stays in Ask while recording. You can use the keyboard to pick a model in Settings or switch between Ask and Act while the Assistant is idle.
@@ -32,6 +36,13 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 - An eye in the Piano Roll clip strip shows or hides each track's ghost notes and velocity markers.
 
 ### Changed
+- New songs start empty, with no tracks or returns, on File → New and at launch.
+- Browser rows are shorter and their names a size smaller, so more fit on screen.
+- The mouse wheel in the Piano Roll follows the Arrangement's rules everywhere in the editor: the wheel scrolls up and down, Ctrl/Cmd zooms the rows, Ctrl/Cmd+Shift zooms time at the pointer and Shift scrolls sideways. Changing a note's velocity with the wheel moves from Shift to Alt.
+- With no tag picked, the Browser's device tabs list only what has no tag yet; a search still looks through everything.
+- The Piano Roll covers every MIDI note, not only the 88 piano keys.
+- **C** turns the metronome on and off (was Ctrl/Cmd+M). Computer-keyboard velocity down moves from C to B.
+- **3** shows and hides the Mixer, also from the Mixer's own window; Ctrl/Cmd+Shift+M still works.
 - Follow Playhead also scrolls the docked and detached Piano Roll for Arrangement MIDI. While recording, it follows into empty time beyond the last clip (#1204).
 - **Pattern works on every MIDI track** (#665). The **Pattern** tab now opens for any MIDI
   clip, not only on a Drum Rack. A Drum Rack still gives one row per pad; on other tracks

@@ -29,6 +29,11 @@ public interface IAudioImport : IDisposable
     /// False when the table doesn't fit this file.</summary>
     bool SeedPeakTable(float[] table);
 
+    /// <summary>Once done: makes a copy stretched from <paramref name="sourceBpm"/> to
+    /// <paramref name="targetBpm"/>, pitch kept, for the Browser preview (any thread). False when
+    /// it can't, or the copy would be longer than <paramref name="maxSeconds"/>.</summary>
+    bool StretchForPreview(double sourceBpm, double targetBpm, double deviceRate, double maxSeconds) => false;
+
     /// <summary>Tempo of the whole file once done (0 = not detectable).</summary>
     double DetectTempo();
 

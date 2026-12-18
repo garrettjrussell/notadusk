@@ -147,6 +147,8 @@ class DeviceOps {
     float deviceSidechainMix(int32_t trackId, int32_t deviceIndex) const;
     void setDevicePluginMix(int32_t trackId, int32_t deviceIndex, float mix);
     float devicePluginMix(int32_t trackId, int32_t deviceIndex) const;
+    void setPluginGain(int32_t trackId, int32_t deviceIndex, float db); // deviceIndex -1 = the instrument
+    float pluginGain(int32_t trackId, int32_t deviceIndex) const;
     void setDeviceSidechainTapPre(int32_t trackId, int32_t deviceIndex, int32_t pre);
     int32_t deviceSidechainTapPre(int32_t trackId, int32_t deviceIndex) const;
     void setInstrumentSidechainSource(int32_t trackId, int32_t sourceTrackId);

@@ -273,6 +273,9 @@ public sealed partial class ArrangementView
             if (pt.Properties.IsRightButtonPressed)
             {
                 if (FieldsAt(pt.Position) is { Count: > 0 } adsr) ValueEntry.ShowMenu(this, adsr);
+                // notadusk: a right-click on a MIDI clip splits it there; ⇧ opens the menu instead.
+                else if (hit is { } m && m.clip.IsMidi && (e.KeyModifiers & KeyModifiers.Shift) == 0
+                         && SplitClipAt(m.track.Id, m.clip, beat, free: (e.KeyModifiers & KeyModifiers.Alt) != 0)) { }
                 else if (hit is { } h) ShowClipMenu(h.track.Id, h.clip, beat);
                 else ShowLaneMenu(pt.Position, beat);
                 return;
@@ -1326,6 +1329,19 @@ public sealed partial class ArrangementView
                 flyout.Items.Add(silence);
             }
             flyout.ShowAt(this, showAtPointer: true);
+        }
+
+        // Splits a clip at the pointer: on the grid, or exactly there when free or when the grid
+        // line falls outside the clip. False when there is nothing to cut (the clip's very edge).
+        private bool SplitClipAt(int trackId, ClipVM clip, double beat, bool free)
+        {
+            double at = free ? beat : _o.Snap(beat);
+            if (at <= clip.StartBeat + 1e-6 || at >= clip.StartBeat + clip.LengthBeats - 1e-6) at = beat;
+            if (!_o.SplitLinkedAt(new[] { (trackId, clip.ClipIndex) }, at)) return false;
+            _o.Refresh();
+            _o.ClipsSplit?.Invoke();
+            _o.StatusMessage?.Invoke(Loc.T("arrangement.lane_control.split_clip_hint"));
+            return true;
         }
 
         private void ShowClipMenu(int trackId, ClipVM clip, double beat)

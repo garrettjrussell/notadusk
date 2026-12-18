@@ -264,7 +264,16 @@ internal static class PluginCard
         var top = new StackPanel { Spacing = 1, Children = { name, vendor, tags, facts } };
         var actions = new StackPanel { Spacing = 5, Children = { open, save } };
         if (mini && di >= 0 && e.DeviceAcceptsSidechain(t, di)) actions.Children.Insert(0, SidechainLine(e, t, di));
-        if (!info.IsInstrument && di >= 0 && MixLine(ctx, di) is { } mixLine) actions.Children.Insert(0, mixLine);
+        // One row for both: the card has no height to spare for a second.
+        var gainLine = GainLine(ctx, di);
+        var mixLine = !info.IsInstrument && di >= 0 ? MixLine(ctx, di) : null;
+        if (gainLine is not null && mixLine is not null)
+        {
+            Grid.SetColumn(mixLine, 1);
+            mixLine.Margin = new Thickness(14, 0, 0, 3);
+            actions.Children.Insert(0, new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { gainLine, mixLine } });
+        }
+        else if ((gainLine ?? mixLine) is { } hostLine) actions.Children.Insert(0, hostLine);
         var col = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(actions, Dock.Bottom);
         col.Children.Add(actions);
@@ -272,48 +281,66 @@ internal static class PluginCard
         return col;
     }
 
-    // Nota's own dry/wet for the plug-in, the same value as the Mix strip on its window: every
+    // Nota's own dry/wet for the plug-in, the same value as the Mix knob on its window: every
     // effect gets one, whether the plug-in has a mix control of its own or not.
     private static Control? MixLine(DeviceCardContext ctx, int di)
     {
         var e = ctx.Engine; int t = ctx.TrackId;
-        float now;
-        try { now = e.DevicePluginMix(t, di); } catch { return null; }
-        if (now < 0) return null;   // no host mix here (a rack chain's plug-in)
+        return HostLine(ctx, Loc.T("device.plugin.mix"), Loc.T("device.plugin.mix_tip"), 1.0, false,
+            v => NotaNum.F($"{v * 100:0} %"),
+            () => e.DevicePluginMix(t, di) is var m && m >= 0 ? (double?)Math.Clamp(m, 0f, 1f) : null,   // negative: no host mix here (a rack chain's plug-in)
+            v => e.SetDevicePluginMix(t, di, (float)v));
+    }
 
-        static string Pct(double v) => NotaNum.F($"{v * 100:0} %");
+    // Nota's own output gain, apart from the plug-in's, the track's and every other gain: on
+    // every plug-in, instruments included. The same value as the Gain knob on its window.
+    private static Control? GainLine(DeviceCardContext ctx, int di)
+    {
+        const double most = 24;
+        var e = ctx.Engine; int t = ctx.TrackId;
+        static double Db(double v) => Math.Round((v * 2 - 1) * most, 1);
+        return HostLine(ctx, Loc.T("device.plugin.gain"), Loc.T("device.plugin.gain_tip"), 0.5, true,
+            v => NotaNum.F($"{Db(v):+0.0;−0.0;0.0} dB"),
+            () => e.DevicePluginGain(t, di) is var db && float.IsFinite(db) ? (double?)Math.Clamp((db / most + 1) / 2, 0, 1) : null,
+            v => e.SetDevicePluginGain(t, di, (float)Db(v)));
+    }
+
+    private static Control? HostLine(DeviceCardContext ctx, string title, string tip, double rest, bool bipolar,
+        Func<double, string> format, Func<double?> read, Action<double> write)
+    {
+        double? Read() { try { return read(); } catch { return null; } }
+        if (Read() is not { } now) return null;
+
         var value = new TextBlock
         {
-            Text = Pct(now), FontFamily = NotaFonts.ValuesFamily, FontSize = NotaType.Value, Foreground = TextPrimary,
+            Text = format(now), FontFamily = NotaFonts.ValuesFamily, FontSize = NotaType.Value, Foreground = TextPrimary,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
         };
-        var knob = new Knob(Math.Clamp(now, 0, 1), 1.0) { Inline = true, Accent = true, Default = 1.0, Format = Pct };
+        var knob = new Knob(now, 1.0) { Inline = true, Accent = true, Bipolar = bipolar, Default = rest, Format = format };
         bool dragging = false;
         knob.GestureBegin += () => dragging = true;
         knob.GestureEnd += () => { dragging = false; ctx.NotifyChanged(); };
         knob.ValueChanged += v =>
         {
-            try { e.SetDevicePluginMix(t, di, (float)v); } catch { }
-            value.Text = Pct(v);
+            try { write(v); } catch { }
+            value.Text = format(v);
         };
-        ToolTip.SetTip(knob, "Dry/wet for this plug-in, set by Nota. Double-click for 100 %.");
-        // The window's Mix strip sets the same value: follow it.
+        ToolTip.SetTip(knob, tip);
+        // The knob on the plug-in's window sets the same value: follow it.
         long nextSync = 0;
         ctx.AddDeviceRefresher(() =>
         {
             long tick = Environment.TickCount64;
             if (dragging || tick < nextSync) return;
             nextSync = tick + 250;
-            float m;
-            try { m = e.DevicePluginMix(t, di); } catch { return; }
-            if (m < 0 || Math.Abs(m - knob.Value) < 0.005) return;
-            knob.Value = m;
-            value.Text = Pct(m);
+            if (Read() is not { } v || Math.Abs(v - knob.Value) < 0.002) return;
+            knob.Value = v;
+            value.Text = format(v);
         });
 
         var label = new TextBlock
         {
-            Text = NotaText.Label("Mix"), FontSize = NotaType.RowLabel, FontWeight = FontWeight.Medium,
+            Text = NotaText.Label(title), FontSize = NotaType.RowLabel, FontWeight = FontWeight.Medium,
             Foreground = TextTertiary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0),
         };
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(0, 0, 0, 3) };

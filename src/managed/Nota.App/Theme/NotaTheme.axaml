@@ -1401,6 +1401,10 @@
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}"/>
   </Style>
+  <!-- The Browser lists more per screen (notadusk): its names one step smaller. -->
+  <Style Selector="ListBox.browser TextBlock.RowName">
+    <Setter Property="FontSize" Value="11"/>
+  </Style>
   <Style Selector="TextBlock.RowName.child">
     <Setter Property="FontWeight" Value="Normal"/>
     <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>

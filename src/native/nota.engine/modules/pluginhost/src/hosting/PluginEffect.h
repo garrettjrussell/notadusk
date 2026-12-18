@@ -91,6 +91,7 @@ class PluginEffect final : public dsp::Device, private IHostedPluginListener {
   private:
     bool attach(std::unique_ptr<IHostedPluginInstance> p);
     void startLoad();
+    void hookEditorControls();
     void reloadAfterCrash();
     bool crashed() const noexcept { return plugin_ && plugin_->hasCrashed(); }
     void onParameterChanged(int32_t index, float normalizedValue) override;
@@ -120,6 +121,7 @@ class PluginEffect final : public dsp::Device, private IHostedPluginListener {
     static constexpr size_t kDryHeadroom = 8192;
     std::vector<DryFrame> dryDelay_;
     size_t dryPosition_ = 0;
+    HostGain gain_;
     void mixDelayedDry(float* left, float* right, int stride, const float* wetLeft, const float* wetRight, int frames);
     std::unique_ptr<IHostedPluginInstance> plugin_;
     double sr_ = 44100.0;

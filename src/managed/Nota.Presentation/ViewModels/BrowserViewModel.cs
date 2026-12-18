@@ -206,7 +206,7 @@ public sealed partial class BrowserViewModel : ObservableObject
     private readonly string[] _treeQuery = { "", "", "", "", "" };   // per tree tab: 0 Instr, 1 FX, 2 MIDI, 3 Files, 4 Presets
 
     private BrowserFilter _filterMode = BrowserFilter.None;
-    private string _filterTagId = "";
+    private readonly HashSet<string> _filterTagIds = new(StringComparer.Ordinal);   // BrowserFilter.Tag: any of these
     private bool _groupBySource = true;
     private bool _favoritesFirst = true;
 
@@ -275,7 +275,7 @@ public sealed partial class BrowserViewModel : ObservableObject
         // Built-ins switched off stay off, whether or not hidden devices are shown.
         if (!_showBuiltins && !node.IsPlugin) return false;
         if (_showHidden) return true;
-        if (_filterMode == BrowserFilter.Tag && HiddenTag() is { } ht && ht.Id == _filterTagId) return true;   // the Hidden tag's own list
+        if (_filterMode == BrowserFilter.Tag && HiddenTag() is { } ht && _filterTagIds.Contains(ht.Id) && IsTagAssigned(node, ht.Id)) return true;   // the Hidden tag's own list
         return !IsHidden(node);
     }
 
@@ -415,12 +415,47 @@ public sealed partial class BrowserViewModel : ObservableObject
     /// <summary>Drops a tag filter the tab doesn't offer (on switching tabs).</summary>
     public void ClearTagFilterUnlessOn(int tab)
     {
-        if (_filterMode != BrowserFilter.Tag || TagsOn(tab).Any(t => t.Id == _filterTagId)) return;
-        SetLibraryFilter(BrowserFilter.None);
+        if (_filterMode != BrowserFilter.Tag) return;
+        var offered = TagsOn(tab).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        if (HiddenTag() is { } hidden) offered.Add(hidden.Id);   // its chip is on every device tab
+        if (_filterTagIds.RemoveWhere(id => !offered.Contains(id)) == 0) return;
+        if (_filterTagIds.Count == 0) _filterMode = BrowserFilter.None;
+        RebuildDeviceTabs();
     }
 
     public BrowserFilter FilterMode => _filterMode;
-    public string FilterTagId => _filterTagId;
+    /// <summary>Whether the list is showing this tag's devices (one of several, perhaps).</summary>
+    public bool IsTagFiltered(string tagId) => _filterMode == BrowserFilter.Tag && _filterTagIds.Contains(tagId);
+
+    /// <summary>A click on a tag: shows that tag alone, or everything again when it already was.</summary>
+    public void PickTagFilter(string tagId)
+    {
+        bool alone = IsTagFiltered(tagId) && _filterTagIds.Count == 1;
+        SetLibraryFilter(alone ? BrowserFilter.None : BrowserFilter.Tag, tagId);
+    }
+
+    /// <summary>A ⌘ / Ctrl-click on a tag: adds it to the tags shown, or takes it out. Devices
+    /// carrying any of them are listed.</summary>
+    public void ToggleTagFilter(string tagId)
+    {
+        if (_filterMode != BrowserFilter.Tag) _filterTagIds.Clear();
+        if (!_filterTagIds.Remove(tagId)) _filterTagIds.Add(tagId);
+        _filterMode = _filterTagIds.Count > 0 ? BrowserFilter.Tag : BrowserFilter.None;
+        RebuildDeviceTabs();
+    }
+
+    /// <summary>Renames a tag, keeping its colour. False for a blank name, one another tag has,
+    /// or the Hidden tag (found by its name).</summary>
+    public bool RenameTag(string tagId, string title)
+    {
+        title = title.Trim();
+        if (title.Length == 0 || Tags.FirstOrDefault(t => t.Id == tagId) is not { } tag || HiddenTag()?.Id == tagId) return false;
+        if (tag.Title == title) return true;
+        if (string.Equals(title, HiddenTagTitle, StringComparison.OrdinalIgnoreCase)
+            || Tags.Any(t => t.Id != tagId && string.Equals(t.Title, title, StringComparison.OrdinalIgnoreCase))) return false;
+        UpdateTag(tagId, title, tag.Color);
+        return true;
+    }
 
     /// <summary>Raised after favorites/tags change so the view can rebuild its filter chips.</summary>
     public event Action? LibraryChanged;
@@ -513,7 +548,8 @@ public sealed partial class BrowserViewModel : ObservableObject
     public void SetLibraryFilter(BrowserFilter mode, string tagId = "")
     {
         _filterMode = mode;
-        _filterTagId = tagId ?? "";
+        _filterTagIds.Clear();
+        if (mode == BrowserFilter.Tag && !string.IsNullOrEmpty(tagId)) _filterTagIds.Add(tagId);
         RebuildDeviceTabs();
     }
 
@@ -521,20 +557,33 @@ public sealed partial class BrowserViewModel : ObservableObject
     // filtered-on tag was deleted, drop back to the unfiltered view.
     private void OnLibraryChanged()
     {
-        if (_filterMode == BrowserFilter.Tag && !Tags.Any(t => t.Id == _filterTagId))
-        { _filterMode = BrowserFilter.None; _filterTagId = ""; }
+        if (_filterMode == BrowserFilter.Tag)
+        {
+            _filterTagIds.RemoveWhere(id => !Tags.Any(t => t.Id == id));
+            if (_filterTagIds.Count == 0) _filterMode = BrowserFilter.None;
+        }
         RebuildDeviceTabs();
         LibraryChanged?.Invoke();
     }
 
-    private bool PassesLibraryFilter(BrowserItem node) => _filterMode switch
+    private bool PassesLibraryFilter(BrowserItem node, bool searching) => _filterMode switch
     {
         BrowserFilter.Favorites => _library?.IsFavorite(node.LibraryKey) ?? false,
-        BrowserFilter.Tag => _library?.TagIdsFor(node.LibraryKey).Contains(_filterTagId) ?? false,
+        BrowserFilter.Tag => _library?.TagIdsFor(node.LibraryKey).Any(_filterTagIds.Contains) ?? false,
         // The Hidden tag counts: a hidden device is dealt with, not waiting for a tag.
-        BrowserFilter.Untagged => _library is null || _library.TagIdsFor(node.LibraryKey).Count == 0,
-        _ => true,
+        BrowserFilter.Untagged => IsUntagged(node),
+        // notadusk: nothing picked lists what is still waiting for a tag; a search looks everywhere.
+        _ => searching || IsUntagged(node),
     };
+
+    private bool IsUntagged(BrowserItem node) => _library is null || _library.TagIdsFor(node.LibraryKey).Count == 0;
+
+    /// <summary>Whether a device tab has any devices at all, listed right now or not.</summary>
+    public bool HasDevices(int tab) => (tab == 2 ? _midiTree : tab == 1 ? _fxTree : _instrTree).Count > 0;
+
+    /// <summary>How many devices carry a tag.</summary>
+    public int TaggedCount(string tagId)
+        => _instrTree.Concat(_fxTree).Concat(_midiTree).Count(n => IsTagAssigned(n, tagId));
 
     /// <summary>Rescan plugins out-of-process, then rebuild the lists.</summary>
     public int Scan(string workerPath)
@@ -817,7 +866,7 @@ public sealed partial class BrowserViewModel : ObservableObject
         foreach (var node in ordered)
         {
             if (!PassesHideFilter(node)) continue;      // hidden built-ins / hidden by hand
-            if (!PassesLibraryFilter(node)) continue;   // header favorite/tag chip
+            if (!PassesLibraryFilter(node, searching: q.Length > 0)) continue;   // header favorite/tag chip
             if (!PassesCategoryFilter(tab, node)) continue;   // category chip
             if (q.Length == 0 || Matches(node, q) || AnyMatch(node.Children, q))
                 devices.Add(node);

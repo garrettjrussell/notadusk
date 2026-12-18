@@ -40,6 +40,12 @@ internal static partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "nota_audio_import_seed_peak_table")]
     internal static partial int AudioImportSeedPeakTable(IntPtr job, float[] table, long count);
 
+    [LibraryImport(Lib, EntryPoint = "nota_audio_import_stretch")]
+    internal static partial long AudioImportStretch(IntPtr job, double sourceBpm, double targetBpm, double deviceRate, double maxSeconds);
+
+    [LibraryImport(Lib, EntryPoint = "nota_engine_preview_store_stretch", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial NotaResult PreviewStoreStretch(IntPtr engine, IntPtr job, string key);
+
     [LibraryImport(Lib, EntryPoint = "nota_audio_import_detect_tempo")]
     internal static partial double AudioImportDetectTempo(IntPtr job);
 

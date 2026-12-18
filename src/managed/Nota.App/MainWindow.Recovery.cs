@@ -94,8 +94,8 @@ public partial class MainWindow
     private async void OnOpenedRecoveryCheck(object? sender, EventArgs e)
     {
         if (_vm is null) return;
-        // The launch workspace starts from the same template as File → New.
-        Nota.Infrastructure.ProjectTemplate.ApplyDefault(Engine);
+        // The launch workspace starts like File → New: empty, no tracks.
+        Nota.Infrastructure.ProjectTemplate.ApplyEmpty(Engine);
         _panLawLegacy = false;
         RefreshAfterLoad();
         MarkProjectClean();   // the fresh startup project counts as unmodified

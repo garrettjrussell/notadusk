@@ -26,15 +26,23 @@ struct GuiNote {
 };
 using GuiNoteQueue = dsp::SpscRingBuffer<GuiNote, 256>;
 
+// Nota's own controls for a hosted plug-in, as knobs in its window's title bar: the dry/wet
+// (0..1, effects only) and the output gain (dB).
+struct HostControls {
+    std::function<float()> getMix;
+    std::function<void(float)> setMix;
+    std::function<float()> getGain;
+    std::function<void(float)> setGain;
+};
+
 class PluginEditorWindow : public juce::DocumentWindow {
   public:
     std::function<void(int32_t, float)> onNoteOn;
     std::function<void(int32_t)> onNoteOff;
     std::function<void()> onHide;
 
-    // With setMix, a Mix knob (Nota's own dry/wet for the plug-in) sits in the title bar.
-    explicit PluginEditorWindow(
-        IHostedPluginInstance& p, std::function<float()> getMix = {}, std::function<void(float)> setMix = {});
+    // The controls that can be set get a knob in the title bar.
+    explicit PluginEditorWindow(IHostedPluginInstance& p, const HostControls& controls = {});
     ~PluginEditorWindow() override;
 
     void closeButtonPressed() override {
@@ -72,8 +80,8 @@ class PluginEditorWindow : public juce::DocumentWindow {
 
     std::map<int, int32_t> held_;
     std::shared_ptr<void> keyMonitor_;
-    std::unique_ptr<juce::LookAndFeel_V4> titleLook_; // the drawn title bar of an effect's window
-    std::unique_ptr<juce::Component> mixKnob_;        // its Mix knob (nullptr for instruments)
+    std::unique_ptr<juce::LookAndFeel_V4> titleLook_;     // the title bar Nota draws for the knobs
+    std::vector<std::unique_ptr<juce::Component>> knobs_; // its knobs, left to right
 };
 
 struct EditorHost {
@@ -86,9 +94,7 @@ struct EditorHost {
     // The device already has a picture of its window: the first one is kept.
     std::function<bool()> hasPreview;
     std::function<void(bool)> onOpenChanged;
-    // Effects only: the host dry/wet the window's Mix strip reads and sets (0..1).
-    std::function<float()> getMix;
-    std::function<void(float)> setMix;
+    HostControls controls;
 
     void open(IHostedPluginInstance& p);
     void close();

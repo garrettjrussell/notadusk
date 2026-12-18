@@ -4,7 +4,7 @@
 // Where the Mixer lives (specs/054): docked as its own bottom panel in the main window (under
 // the main view, above the Detail panel), or in its own window for a second screen. The
 // single MixerView instance is moved between MixerHost and the window (reparented, not
-// rebuilt), so meters, scroll and the Stereo Map carry over. View → Mixer / ⌘⇧M shows or hides
+// rebuilt), so meters, scroll and the Stereo Map carry over. View → Mixer / 3 shows or hides
 // it in the remembered placement; the panel's pop-out button, the window's dock button and
 // View → Mixer in its own window switch placement. Shown / placement / docked height are
 // per-user settings, restored on launch. Groups, selection and compact strips: specs/070.
@@ -70,7 +70,7 @@ public partial class MainWindow
 
     private void OnMenuMixer(object? sender, EventArgs e) => ToggleMixer();
 
-    // The toolbar's Mixer button (#516) runs view.mixer like View → Mixer and ⌘⇧M. A click
+    // The toolbar's Mixer button (#516) runs view.mixer like View → Mixer and 3. A click
     // flips the button by itself; put it back to what is true, since the Mixer may not open.
     private void OnToggleMixerButton(object? sender, RoutedEventArgs e)
     {
@@ -79,12 +79,12 @@ public partial class MainWindow
     }
 
     /// <summary>The toolbar's Mixer button reads as on while the Mixer is on screen, docked or in
-    /// its own window — however it was opened or closed (button, menu, ⌘⇧M, the panel's or
+    /// its own window — however it was opened or closed (button, menu, 3, the panel's or
     /// the window's close button, a switch of placement, launch): docking, undocking, the
     /// window opening and closing, and the clip editor filling the window all end here.</summary>
     private void SyncMixerToggle() => MixerToggle.IsChecked = IsMixerVisible;
 
-    /// <summary>Show the Mixer in its remembered placement, or hide it (⌘⇧M / View → Mixer).
+    /// <summary>Show the Mixer in its remembered placement, or hide it (3 / View → Mixer).
     /// A docked Mixer hidden by the clip editor filling the window comes back instead.</summary>
     internal void ToggleMixer()
     {

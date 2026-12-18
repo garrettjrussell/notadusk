@@ -976,11 +976,11 @@ if (args.Contains("--piano-roll-navigation"))
         double x = roll.BeatToX(anchor);
         var pointer = grid.TranslatePoint(new Point(x, y), host)!.Value;
         double ppb = roll.PixelsPerBeat;
-        host.MouseWheel(pointer, new Vector(0, -1), primary);
+        host.MouseWheel(pointer, new Vector(0, -1), primary | Avalonia.Input.RawInputModifiers.Shift);
         Pump();
         Check(roll.PixelsPerBeat < ppb && Near(roll.BeatToX(anchor), x),
             $"zoom out holds beat {anchor} in place");
-        host.MouseWheel(pointer, new Vector(0, 1), primary);
+        host.MouseWheel(pointer, new Vector(0, 1), primary | Avalonia.Input.RawInputModifiers.Shift);
         Pump();
         Check(Near(roll.PixelsPerBeat, ppb) && Near(roll.BeatToX(anchor), x),
             $"zoom back in returns to the same view at beat {anchor}");
@@ -1332,8 +1332,8 @@ if (args.Contains("--piano-roll-viewport"))
             Check(height > 0 && Close(keys.Bounds.Height, height) && Close(grid.Bounds.Height, height)
                 && Close(scroll.Extent.Height, height) && Close(scrollbar.Maximum, 0),
                 $"{mode}, {state}: pitch surfaces and scrollbar fit the viewport");
-            Check((int)Invoke(grid, "YToPitch", 0.0)! == 108
-                && (int)Invoke(grid, "YToPitch", height - 0.001)! == 21,
+            Check((int)Invoke(grid, "YToPitch", 0.0)! == 127
+                && (int)Invoke(grid, "YToPitch", height - 0.001)! == 0,
                 $"{mode}, {state}: hit-testing reaches both pitch extremes");
         }
         CheckFit("visible lane");

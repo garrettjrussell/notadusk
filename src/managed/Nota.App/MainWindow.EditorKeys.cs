@@ -18,7 +18,7 @@ namespace Nota.App;
 
 public partial class MainWindow
 {
-    private static readonly string[] TypingControlIds = { "notes.octaveDown", "notes.octaveUp", "notes.velocityDown", "notes.velocityUp" };
+    private static readonly string[] TypingControlIds = { "notes.octaveDown", "notes.octaveUp", "notes.velocityDown", "notes.velocityUp", "transport.metronome" };
     private readonly int[] _editorKeyChars = new int[64];
     private readonly byte[] _editorKeyDown = new byte[64];
     private readonly Dictionary<Key, int> _editorHeldPitch = new();
@@ -76,6 +76,7 @@ public partial class MainWindow
             case "notes.octaveUp": ShiftTypingOctave(+1); return;
             case "notes.velocityDown": ShiftTypingVelocity(-10); return;
             case "notes.velocityUp": ShiftTypingVelocity(+10); return;
+            case "transport.metronome": _commands.Run("transport.metronome"); return;
         }
         var notes = KeyActionCatalog.NoteKeys;
         for (int i = 0; i < notes.Length; i++)

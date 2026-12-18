@@ -338,6 +338,12 @@ internal static partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "nota_device_set_plugin_mix")]
     internal static partial void DeviceSetPluginMix(IntPtr engine, int trackId, int deviceIndex, float mix);
 
+    [LibraryImport(Lib, EntryPoint = "nota_device_set_plugin_gain")]
+    internal static partial void DeviceSetPluginGain(IntPtr engine, int trackId, int deviceIndex, float gainDb);
+
+    [LibraryImport(Lib, EntryPoint = "nota_device_plugin_gain")]
+    internal static partial float DevicePluginGain(IntPtr engine, int trackId, int deviceIndex);
+
     [LibraryImport(Lib, EntryPoint = "nota_device_plugin_mix")]
     internal static partial float DevicePluginMix(IntPtr engine, int trackId, int deviceIndex);
 

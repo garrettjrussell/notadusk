@@ -53,6 +53,7 @@ public static class KeyActionCatalog
                 case "edit.cut": primary = new(P, "X"); noMenuKey = true; break;
                 case "edit.paste": primary = new(P, "V"); noMenuKey = true; break;
                 case "edit.delete": primary = Shortcut.None("⌫"); alt = Shortcut.None("⌦"); noMenuKey = true; break;
+                case "view.mixer": alt = new(P | S, "M"); break;
                 case "roll.octaveUp": primary = new(S, "↑"); break;
                 case "roll.octaveDown": primary = new(S, "↓"); break;
             }
@@ -85,7 +86,7 @@ public static class KeyActionCatalog
         foreach (var (id, key) in NoteKeys) Add(id, NoteTitle(id), notes, KeyScope.Notes, Shortcut.None(key), alias: "computer keyboard note piano");
         Add("notes.octaveDown", Loc.T("keys.notes_octave_down"), notes, KeyScope.Notes, Shortcut.None("Z"), alias: "computer keyboard octave");
         Add("notes.octaveUp", Loc.T("keys.notes_octave_up"), notes, KeyScope.Notes, Shortcut.None("X"), alias: "computer keyboard octave");
-        Add("notes.velocityDown", Loc.T("keys.notes_velocity_down"), notes, KeyScope.Notes, Shortcut.None("C"), alias: "computer keyboard velocity");
+        Add("notes.velocityDown", Loc.T("keys.notes_velocity_down"), notes, KeyScope.Notes, Shortcut.None("B"), alias: "computer keyboard velocity");
         Add("notes.velocityUp", Loc.T("keys.notes_velocity_up"), notes, KeyScope.Notes, Shortcut.None("V"), alias: "computer keyboard velocity");
 
         string devices = Loc.T("keys.group.devices"), browser = Loc.T("keys.group.browser"), modular = Loc.T("keys.group.modular"),

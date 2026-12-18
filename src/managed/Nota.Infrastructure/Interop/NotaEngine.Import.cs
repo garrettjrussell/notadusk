@@ -30,6 +30,12 @@ public sealed partial class NotaEngine
     public double AutoWarpClipAtBpm(int trackId, int clipIndex, double bpm)
     { ThrowIfDisposed(); return NativeMethods.ClipAutoWarpBpm(_handle, trackId, clipIndex, bpm); }
 
+    public void StorePreviewStretch(IAudioImport import, string key)
+    {
+        ThrowIfDisposed();
+        if (import is AudioImport ai) NativeMethods.PreviewStoreStretch(_handle, ai.Handle, key);
+    }
+
     private sealed class AudioImport : IAudioImport
     {
         private IntPtr _h;
@@ -68,6 +74,9 @@ public sealed partial class NotaEngine
             => NativeMethods.AudioImportSeedPeakTable(Handle, table, table.Length) != 0;
 
         public double DetectTempo() => NativeMethods.AudioImportDetectTempo(Handle);
+
+        public bool StretchForPreview(double sourceBpm, double targetBpm, double deviceRate, double maxSeconds)
+            => NativeMethods.AudioImportStretch(Handle, sourceBpm, targetBpm, deviceRate, maxSeconds) > 0;
 
         public Nota.Application.Samples.SampleAnalysis? Analyze()
             => NativeMethods.AudioImportAnalyze(Handle, out var a) == NativeMethods.NotaResult.Ok ? a.ToAnalysis() : null;

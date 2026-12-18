@@ -17,6 +17,8 @@
 #include <string>
 
 namespace nota::devices {
+static constexpr uint32_t kHostGainMagic = 0x4E474148; // "HAGN"
+
 std::vector<uint8_t> RackCore::serialize() const {
     return serialize(true);
 }
@@ -153,6 +155,23 @@ std::vector<uint8_t> RackCore::serialize(bool includeEditorPreviews) const {
             b.insert(b.end(), ds.begin(), ds.end());
         }
     }
+    // notadusk: the hosted plug-ins' host gain and dry/wet, after everything else and only when
+    // one is set. Not a blob version of its own: a reader that doesn't know it stops before it.
+    const bool hostSet = std::any_of(st->chains.begin(), st->chains.end(), [](const RackChain& c) {
+        return (c.instrument && c.instrument->pluginGainDb() != 0.0f) ||
+               std::any_of(c.devices.begin(), c.devices.end(),
+                   [](const auto& d) { return d && (d->pluginGainDb() != 0.0f || d->pluginMix() != 1.0f); });
+    });
+    if (hostSet) {
+        putU32(b, kHostGainMagic);
+        for (auto& c : st->chains) {
+            putF32(b, c.instrument ? c.instrument->pluginGainDb() : 0.0f);
+            for (auto& d : c.devices) {
+                putF32(b, d ? d->pluginGainDb() : 0.0f);
+                putF32(b, d ? d->pluginMix() : 1.0f);
+            }
+        }
+    }
     return b;
 }
 
@@ -204,6 +223,7 @@ void RackCore::deserialize(const uint8_t* data, int32_t size) {
         ns->mappings.push_back(m);
     }
     const uint32_t chainN = getU32(cur);
+    std::vector<std::vector<Device*>> devsAt; // each chain's devAt, for the host gains at the end
     for (uint32_t i = 0; i < chainN && cur.ok(); ++i) {
         RackChain c;
         c.ctl->gain.store(getF32(cur), std::memory_order_relaxed);
@@ -328,7 +348,20 @@ void RackCore::deserialize(const uint8_t* data, int32_t size) {
                 if (d && p && n > 0 && d->builtinKind() >= 0) d->setState(p, static_cast<int32_t>(n));
             }
         ns->chains.push_back(std::move(c));
+        devsAt.push_back(std::move(devAt));
     }
+    if (cur.ok() && getU32(cur) == kHostGainMagic)
+        for (size_t i = 0; i < devsAt.size() && cur.ok(); ++i) {
+            const float ig = getF32(cur);
+            if (cur.ok() && ns->chains[i].instrument) ns->chains[i].instrument->setPluginGainDb(ig);
+            for (auto* d : devsAt[i]) {
+                const float dg = getF32(cur);
+                const float dm = getF32(cur);
+                if (!cur.ok() || !d) continue;
+                d->setPluginGainDb(dg);
+                if (std::isfinite(dm)) d->setPluginMix(dm);
+            }
+        }
     commit(ns);
     for (int i = 0; i < kNumMacros; ++i) applyMacro(i, macros_[i].load(std::memory_order_relaxed));
 }

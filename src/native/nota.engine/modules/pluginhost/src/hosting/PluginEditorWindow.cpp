@@ -3,6 +3,8 @@
 
 #include "hosting/PluginEditorWindow.h"
 
+#include "nota/dsp/Device.h"
+
 #include "hosting/EditorSnapshot.h"
 #include "hosting/MacBridges.h"
 #include "hosting/PluginGuard.h"
@@ -392,6 +394,9 @@ class JuceWrapperContent final : public juce::Component {
 /// every plug-in gets one whether it has a mix control or not. Follows the device card's knob.
 /// The drawn title bar of an effect's window in Nota's colours: a clear Mix knob, and minimise /
 /// close buttons that read at any display scale (JUCE's stock ones are faint and small there).
+// Set on a window with knobs: the x its name must stop at.
+constexpr const char* kTitleRight = "notaTitleRight";
+
 class NotaTitleLook final : public juce::LookAndFeel_V4 {
   public:
     NotaTitleLook()
@@ -400,7 +405,7 @@ class NotaTitleLook final : public juce::LookAndFeel_V4 {
               juce::Colour(0xFF000000), juce::Colour(0xFFFF9F1C), juce::Colour(0xFFE8E9EB))) {}
 
     void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float startAngle, float endAngle,
-        juce::Slider&) override {
+        juce::Slider& slider) override {
         const auto bounds = juce::Rectangle<float>(
             static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h))
                                 .reduced(1.5f);
@@ -415,9 +420,11 @@ class NotaTitleLook final : public juce::LookAndFeel_V4 {
         track.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
         g.setColour(juce::Colour(0xFF44474D));
         g.strokePath(track, juce::PathStrokeType(arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        if (pos > 0.001f) {
+        const bool bipolar = slider.getProperties().getWithDefault("bipolar", false);
+        const float from = bipolar ? 0.5f * (startAngle + endAngle) : startAngle;
+        if (std::abs(angle - from) > 0.005f) {
             juce::Path value;
-            value.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, startAngle, angle, true);
+            value.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, std::min(from, angle), std::max(from, angle), true);
             g.setColour(juce::Colour(0xFFFF9F1C));
             g.strokePath(
                 value, juce::PathStrokeType(arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -432,6 +439,13 @@ class NotaTitleLook final : public juce::LookAndFeel_V4 {
         const auto base = c.getPointOnCircumference(capR * 0.25f, angle);
         g.setColour(juce::Colour(0xFFE8E9EB));
         g.drawLine(base.x, base.y, tip.x, tip.y, std::max(1.6f, radius * 0.13f));
+    }
+
+    void drawDocumentWindowTitleBar(juce::DocumentWindow& window, juce::Graphics& g, int w, int h, int titleX,
+        int titleW, const juce::Image* icon, bool textOnLeft) override {
+        const int right = window.getProperties().getWithDefault(kTitleRight, w);
+        juce::LookAndFeel_V4::drawDocumentWindowTitleBar(
+            window, g, w, h, titleX, std::clamp(right - titleX, 0, std::max(0, titleW)), icon, textOnLeft);
     }
 
     juce::Button* createDocumentWindowButton(int buttonType) override {
@@ -468,34 +482,59 @@ class NotaTitleLook final : public juce::LookAndFeel_V4 {
     };
 };
 
-class TitleMixKnob final : public juce::Component, private juce::Timer {
+class TitleKnob final : public juce::Component, private juce::Timer {
   public:
-    static constexpr int kWidth = 104;
+    static constexpr int kWidth = 118;       // label and knob
+    static constexpr int kShortWidth = 70;   // the name alone beside it; the value shows while it turns
+    static constexpr int kCompactWidth = 30; // the knob alone, in a very narrow window
 
-    TitleMixKnob(std::function<float()> get, std::function<void(float)> set)
-        : get_(std::move(get)), set_(std::move(set)) {
-        const auto ink = juce::Colour(0xFFC0C4C9);
+    struct Spec {
+        double low, high, step, rest; // rest: where a double-click puts it
+        double scale;                 // knob units per unit of the stored value
+        juce::String name;
+        juce::String tooltip;
+        juce::String (*text)(double);
+    };
+
+    static Spec mix() {
+        return {0.0, 100.0, 1.0, 100.0, 100.0, "Mix", "Dry/wet for this plug-in. Double-click for 100 %.",
+            [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }};
+    }
+    static Spec gain() {
+        const double most = dsp::Device::kMaxPluginGainDb;
+        return {
+            -most, most, 0.1, 0.0, 1.0, "Gain", "Extra gain after this plug-in. Double-click for 0 dB.", [](double v) {
+                const double shown = std::abs(v) < 0.05 ? 0.0 : v;
+                return juce::String(shown > 0.0 ? "+" : "") + juce::String(shown, 1) + " dB";
+            }};
+    }
+
+    TitleKnob(Spec spec, std::function<float()> get, std::function<void(float)> set)
+        : spec_(std::move(spec)), get_(std::move(get)), set_(std::move(set)) {
         label_.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        label_.setColour(juce::Label::textColourId, ink);
+        label_.setColour(juce::Label::textColourId, juce::Colour(0xFFC0C4C9));
         label_.setJustificationType(juce::Justification::centredRight);
         label_.setInterceptsMouseClicks(false, false);
+        label_.setBorderSize({});
 
         knob_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         knob_.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-        knob_.setRange(0.0, 100.0, 1.0);
-        knob_.setDoubleClickReturnValue(true, 100.0);
+        knob_.setRange(spec_.low, spec_.high, spec_.step);
+        knob_.setDoubleClickReturnValue(true, spec_.rest);
         knob_.setMouseDragSensitivity(160);
         knob_.setWantsKeyboardFocus(false);
-        knob_.setTextValueSuffix(" %");
-        knob_.setTooltip("Dry/wet for this plug-in. Double-click for 100 %.");
+        knob_.setTooltip(spec_.tooltip);
+        // The value arc grows from the middle when the range has a centre.
+        knob_.getProperties().set("bipolar", spec_.low < 0.0);
         knob_.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFFFF9F1C));
         knob_.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF1A1B1E));
         knob_.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFE8E9EB));
-        knob_.setValue(currentPercent(), juce::dontSendNotification);
+        knob_.setValue(current(), juce::dontSendNotification);
         knob_.onValueChange = [this] {
-            if (set_) set_(static_cast<float>(knob_.getValue() / 100.0));
+            if (set_) set_(static_cast<float>(knob_.getValue() / spec_.scale));
             showValue();
         };
+        knob_.onDragEnd = [this] { showValue(); };
         showValue();
 
         addAndMakeVisible(label_);
@@ -503,32 +542,42 @@ class TitleMixKnob final : public juce::Component, private juce::Timer {
         startTimerHz(8);
     }
 
-    ~TitleMixKnob() override { stopTimer(); }
+    ~TitleKnob() override { stopTimer(); }
 
     void resized() override {
         auto area = getLocalBounds();
         const int side = std::max(18, area.getHeight());
         knob_.setBounds(area.removeFromRight(side).withSizeKeepingCentre(side, side));
-        label_.setBounds(area.withTrimmedRight(2));
+        label_.setVisible(getWidth() > kCompactWidth);
+        label_.setBounds(area.withTrimmedRight(4));
+        showValue();
     }
 
   private:
-    double currentPercent() const { return get_ ? std::clamp(static_cast<double>(get_()), 0.0, 1.0) * 100.0 : 100.0; }
+    double current() const {
+        return get_ ? std::clamp(static_cast<double>(get_()) * spec_.scale, spec_.low, spec_.high) : spec_.rest;
+    }
 
     void showValue() {
-        label_.setText("Mix " + juce::String(juce::roundToInt(knob_.getValue())) + " %", juce::dontSendNotification);
+        const auto value = spec_.text(knob_.getValue());
+        const bool roomy = getWidth() > kShortWidth;
+        label_.setText(roomy                       ? spec_.name + " " + value
+                       : knob_.isMouseButtonDown() ? value
+                                                   : spec_.name,
+            juce::dontSendNotification);
     }
 
     // Picks up changes from the device card or a loaded project while the window is open.
     void timerCallback() override {
         if (knob_.isMouseButtonDown()) return;
-        const double v = currentPercent();
-        if (std::abs(v - knob_.getValue()) > 0.5) {
+        const double v = current();
+        if (std::abs(v - knob_.getValue()) > spec_.step * 0.5) {
             knob_.setValue(v, juce::dontSendNotification);
             showValue();
         }
     }
 
+    Spec spec_;
     std::function<float()> get_;
     std::function<void(float)> set_;
     juce::Label label_;
@@ -537,14 +586,13 @@ class TitleMixKnob final : public juce::Component, private juce::Timer {
 
 } // namespace
 
-PluginEditorWindow::PluginEditorWindow(
-    IHostedPluginInstance& p, std::function<float()> getMix, std::function<void(float)> setMix)
+PluginEditorWindow::PluginEditorWindow(IHostedPluginInstance& p, const HostControls& controls)
     : juce::DocumentWindow(p.name().empty() ? juce::String("Plugin") : juce::String::fromUTF8(p.name().c_str()),
           juce::Colours::black, juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton) {
-    // An effect gets Nota's Mix knob in its title bar, which Windows' own title bar can't hold:
-    // those windows draw their own (dark, Nota's colours). Instruments keep the native one.
-    const bool hostMix = static_cast<bool>(setMix);
-    if (hostMix) {
+    // Nota's knobs sit in the title bar, which Windows' own title bar can't hold: the window
+    // draws its own (dark, Nota's colours).
+    const bool hasKnobs = controls.setMix || controls.setGain;
+    if (hasKnobs) {
         titleLook_ = std::make_unique<NotaTitleLook>();
         setLookAndFeel(titleLook_.get());
         setUsingNativeTitleBar(false);
@@ -575,10 +623,13 @@ PluginEditorWindow::PluginEditorWindow(
         content = std::make_unique<GenericHostedPluginEditor>(p);
     }
     setContentOwned(content.release(), true);
-    if (hostMix) {
-        mixKnob_ = std::make_unique<TitleMixKnob>(std::move(getMix), std::move(setMix));
-        Component::addAndMakeVisible(*mixKnob_);
-        resized(); // the window was laid out before the knob existed
+    if (hasKnobs) {
+        if (controls.setGain)
+            knobs_.push_back(std::make_unique<TitleKnob>(TitleKnob::gain(), controls.getGain, controls.setGain));
+        if (controls.setMix)
+            knobs_.push_back(std::make_unique<TitleKnob>(TitleKnob::mix(), controls.getMix, controls.setMix));
+        for (auto& k : knobs_) Component::addAndMakeVisible(*k);
+        resized(); // the window was laid out before the knobs existed
     }
 
     setResizable(editorResizable, false);
@@ -594,14 +645,26 @@ PluginEditorWindow::PluginEditorWindow(
 
 void PluginEditorWindow::resized() {
     juce::DocumentWindow::resized();
-    if (mixKnob_ == nullptr) return;
+    if (knobs_.empty()) return;
     // At the right of the title bar, just before the minimise and close buttons.
     const auto bar = getTitleBarArea();
     int right = bar.getRight();
     for (auto* b : {getMinimiseButton(), getCloseButton()})
         if (b != nullptr && b->isVisible()) right = std::min(right, b->getX());
-    mixKnob_->setBounds(right - TitleMixKnob::kWidth - 12, bar.getY() + 3, TitleMixKnob::kWidth, bar.getHeight() - 6);
-    mixKnob_->toFront(false);
+    right -= 12;
+    // A narrow plug-in keeps room for its name: the knobs' labels shorten there, then go.
+    const int count = static_cast<int>(knobs_.size());
+    const int width = right - count * TitleKnob::kWidth >= 120       ? TitleKnob::kWidth
+                      : right - count * TitleKnob::kShortWidth >= 80 ? TitleKnob::kShortWidth
+                                                                     : TitleKnob::kCompactWidth;
+    for (int i = count; --i >= 0;) {
+        auto& k = *knobs_[static_cast<size_t>(i)];
+        right -= width;
+        k.setBounds(right, bar.getY() + 3, width, bar.getHeight() - 6);
+        k.toFront(false);
+        right -= 6;
+    }
+    getProperties().set(kTitleRight, right); // the name stops before them
 }
 
 void PluginEditorWindow::hide() {
@@ -624,7 +687,7 @@ PluginEditorWindow::~PluginEditorWindow() {
     removeKeyMonitor();
     releaseHeldKeys();
     clearContentComponent();
-    mixKnob_.reset();
+    knobs_.clear();
     setLookAndFeel(nullptr);
 }
 
@@ -725,7 +788,7 @@ void EditorHost::open(IHostedPluginInstance& p) {
         const bool ok = p.callGuarded(
             [](void* ctx) {
                 auto* m = static_cast<Make*>(ctx);
-                m->made = std::make_unique<PluginEditorWindow>(*m->plugin, m->host->getMix, m->host->setMix);
+                m->made = std::make_unique<PluginEditorWindow>(*m->plugin, m->host->controls);
             },
             &make);
         if (!ok) {

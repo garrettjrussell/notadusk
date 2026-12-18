@@ -42,9 +42,9 @@ internal static class PluginPreviewCapture
             SetForegroundWindow(hwnd);
             BringWindowToTop(hwnd);
             await Task.Delay(350);                     // let it repaint in front
-            // An effect's window draws its own title bar (with Nota's Mix knob) inside the client
-            // area: leave it out of the picture.
-            int bar = device >= 0 && engine.DevicePluginMix(track, device) >= 0 ? TitleBarHeight : 0;
+            // The window draws its own title bar (with Nota's knobs) inside the client area: leave
+            // it out of the picture.
+            const int bar = TitleBarHeight;
             byte[]? png = null;
             for (int attempt = 0; attempt < 5 && png is null; attempt++)   // null while the editor is still blank
             {
@@ -100,7 +100,7 @@ internal static class PluginPreviewCapture
         return exact != IntPtr.Zero ? exact : partial;
     }
 
-    // The drawn title bar of an effect's window (PluginEditorWindow, setTitleBarHeight in the engine).
+    // The drawn title bar of a plug-in's window (PluginEditorWindow, setTitleBarHeight in the engine).
     private const int TitleBarHeight = 34;
 
     // The window's client area as PNG: drawn by the window itself, so nothing lying over it gets

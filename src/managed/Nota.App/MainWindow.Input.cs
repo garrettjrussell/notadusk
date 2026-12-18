@@ -239,16 +239,16 @@ public partial class MainWindow
         }
         // Held down these run once, not on every auto-repeat (the repeat is swallowed, not
         // passed on to the menu). Retry take: discard the take and record it again (#185).
-        if (Keys.Which(e, "transport.record", "transport.retryTake", "transport.loopRecordMode", "transport.metronome") is { } held)
+        // Mixer: show or hide it, docked or in its window (specs/054).
+        if (Keys.Which(e, "transport.record", "transport.retryTake", "transport.loopRecordMode", "transport.metronome", "view.mixer") is { } held)
         {
             if (_heldKeys.Add(e.Key)) _commands.Run(held);
             e.Handled = true;
             return;
         }
 
-        // Show or hide the Mixer, docked or in its window (specs/054); group / ungroup the
-        // selected tracks.
-        if (Keys.Which(e, "view.mixer", "track.group", "track.ungroup") is { } win)
+        // Group / ungroup the selected tracks.
+        if (Keys.Which(e, "track.group", "track.ungroup") is { } win)
         {
             _commands.Run(win);
             e.Handled = true;
@@ -459,6 +459,15 @@ public partial class MainWindow
     }
 
     protected override void OnKeyUp(KeyEventArgs e) => HandleKeyUp(e);
+
+    /// <summary>The Mixer key pressed in the Mixer's own window: hides it, as in the main window.
+    /// Still held from opening it, it does nothing until released.</summary>
+    internal bool HandleMixerWindowKey(KeyEventArgs e)
+    {
+        if (Keys.Capturing || !Keys.Is(e, "view.mixer")) return false;
+        if (_heldKeys.Add(e.Key)) _commands.Run("view.mixer");
+        return true;
+    }
 
     internal void HandleKeyUp(KeyEventArgs e)
     {

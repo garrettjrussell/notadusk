@@ -158,6 +158,54 @@ void testRenderPresetSurfacesAndAurora() {
     nota_engine_destroy(eng);
 }
 
+// notadusk: the Browser preview's tempo sync — a 2 s file at 120 BPM stretched to 150 BPM lasts
+// 1.6 s (at the device rate), and to its own tempo isn't asked for.
+void testPreviewStretch() {
+    const auto path = (std::filesystem::temp_directory_path() / "nota_stretch_test.wav").string();
+    {
+        const int32_t sr = 44100, n = sr * 2;
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        expect(f != nullptr, "stretch test wav opens");
+        if (!f) return;
+        auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+        auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+        std::fwrite("RIFF", 1, 4, f);
+        u32(36 + n * 2);
+        std::fwrite("WAVEfmt ", 1, 8, f);
+        u32(16);
+        u16(1);
+        u16(1);
+        u32(sr);
+        u32(sr * 2);
+        u16(2);
+        u16(16);
+        std::fwrite("data", 1, 4, f);
+        u32(n * 2);
+        for (int32_t i = 0; i < n; ++i) {
+            const auto v = static_cast<int16_t>(12000.0 * std::sin(2.0 * nota::math::pi<double> * 220.0 * i / sr));
+            std::fwrite(&v, 2, 1, f);
+        }
+        std::fclose(f);
+    }
+    NotaAudioImport* job = nota_audio_import_open(path.c_str());
+    expect(job != nullptr, "stretch test wav imports");
+    if (!job) return;
+    expect(nota_audio_import_stretch(job, 120.0, 150.0, 48000.0, 60.0) == 0, "an unfinished import doesn't stretch");
+    while (nota_audio_import_step(job, 1 << 16) > 0) {}
+    expect(nota_audio_import_stretch(job, 120.0, 150.0, 48000.0, 60.0) == 76800, "120 -> 150 BPM is 1.6 s at 48 kHz");
+    expect(nota_audio_import_stretch(job, 120.0, 60.0, 48000.0, 3.0) == 0, "a copy past max_seconds isn't made");
+    expect(nota_audio_import_stretch(job, 0.0, 150.0, 48000.0, 60.0) == 0, "no tempo, no stretch");
+    NotaEngine* eng = nota_engine_create();
+    if (eng) {
+        expect(nota_engine_preview_store_stretch(eng, job, "sync|test") == NOTA_OK, "stretched copy stores");
+        expect(nota_engine_audition_cached(eng, "sync|test") == 1, "stretched copy is in the preview cache");
+        expect(nota_engine_preview_cached_at(eng, "sync|test", 0.5) == 1, "stretched copy plays");
+        nota_engine_destroy(eng);
+    }
+    nota_audio_import_close(job);
+    std::filesystem::remove(path);
+}
+
 void testAuditionRig() {
     NotaAudition* rig = nota_audition_create(48000.0);
     expect(rig != nullptr, "nota_audition_create returns rig");
@@ -273,6 +321,7 @@ int main() {
     testLifecycleTransportAndSelftests();
     testRenderPresetSurfacesAndAurora();
     testAuditionRig();
+    testPreviewStretch();
     testPluginFormatsAndPerFormatScanPaths();
     testDeviceParamFlags();
     if (gFailures != 0) {

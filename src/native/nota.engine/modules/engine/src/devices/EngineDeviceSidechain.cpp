@@ -108,6 +108,23 @@ float DeviceOps::devicePluginMix(int32_t trackId, int32_t deviceIndex) const {
     auto* d = deviceAt(trackId, deviceIndex);
     return d ? d->pluginMix() : 1.0f;
 }
+void DeviceOps::setPluginGain(int32_t trackId, int32_t deviceIndex, float db) {
+    if (deviceIndex < 0) {
+        auto t = rt_.findTrackAuthoring(trackId);
+        if (t && t->instrument) t->instrument->setPluginGainDb(db);
+    } else if (auto* d = deviceAt(trackId, deviceIndex)) {
+        d->setPluginGainDb(db);
+    }
+    if (rt_.hybrid_) rt_.hybrid_->invalidate(true);
+}
+float DeviceOps::pluginGain(int32_t trackId, int32_t deviceIndex) const {
+    if (deviceIndex < 0) {
+        auto t = rt_.findTrackAuthoring(trackId);
+        return t && t->instrument ? t->instrument->pluginGainDb() : 0.0f;
+    }
+    auto* d = deviceAt(trackId, deviceIndex);
+    return d ? d->pluginGainDb() : 0.0f;
+}
 void DeviceOps::setDeviceSidechainTapPre(int32_t trackId, int32_t deviceIndex, int32_t pre) {
     if (auto* d = deviceAt(trackId, deviceIndex)) {
         auto key = rt_.sidechainSettings(*rt_.authoring_, *d);

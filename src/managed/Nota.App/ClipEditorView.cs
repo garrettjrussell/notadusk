@@ -494,7 +494,6 @@ public sealed partial class ClipEditorView : UserControl
             InvalidateVisual();
         }
 
-        protected override void OnPointerWheelChanged(PointerWheelEventArgs e) => _roll.RouteWheel(e, e.GetPosition(this).X);
 
         protected override void OnPointerExited(PointerEventArgs e)
         {

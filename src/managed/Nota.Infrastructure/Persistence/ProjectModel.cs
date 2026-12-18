@@ -424,6 +424,8 @@ public sealed class InstrumentDto
     public PresetTagDto? Preset { get; set; }
     /// <summary>0 = Nota Synth, 1 = Sampler, 2 = Nota Physical, -1 = hosted plugin.</summary>
     public int Kind { get; set; }
+    /// <summary>Nota's own output gain for a hosted plug-in, in dB; null = 0 dB (notadusk).</summary>
+    public float? PluginGain { get; set; }
     /// <summary>Set when Kind == 1 (built-in Sampler).</summary>
     public SamplerDto? Sampler { get; set; }
     /// <summary>Stable plugin identifier when Kind == -1 (M7-6c).</summary>
@@ -636,6 +638,8 @@ public sealed class DeviceDto
     public bool SidechainTapPre { get; set; }
     /// <summary>Nota's own dry/wet for a hosted plug-in effect, 0..1; null = fully wet (notadusk).</summary>
     public float? PluginMix { get; set; }
+    /// <summary>Nota's own output gain for a hosted plug-in, in dB; null = 0 dB (notadusk).</summary>
+    public float? PluginGain { get; set; }
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
 }

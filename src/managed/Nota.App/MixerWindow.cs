@@ -40,13 +40,16 @@ internal sealed class MixerWindow : NotaWindow
         // Route transport keys (Space/Return) in the tunnel phase so a focused control here
         // can't steal them, exactly like the main window does.
         AddHandler(KeyDownEvent, (_, e) => _owner.HandleTransportKeyTunnel(e), RoutingStrategies.Tunnel);
-        // Escape closes the mixer, unless a text field is being edited (it owns Escape then).
+        // Escape and the Mixer key close the mixer, unless a text field is being edited (it owns Escape then).
         KeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || e.Handled || FocusManager?.GetFocusedElement() is TextBox) return;
+            if (e.Handled || e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox) return;
+            if (_owner.HandleMixerWindowKey(e)) { e.Handled = true; return; }
+            if (e.Key != Key.Escape) return;
             e.Handled = true;
             Close();
         };
+        KeyUp += (_, e) => { if (!e.Handled) _owner.HandleKeyUp(e); };
 
         Title = Loc.T("common.mixer");
         Width = 1040;

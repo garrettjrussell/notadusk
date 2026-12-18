@@ -344,7 +344,7 @@
           <ToggleButton x:Name="AutomationToggle" Classes="tp-icon" Click="OnToggleAutomation">
             <app:Glyph Kind="Automation" Size="16"/>
           </ToggleButton>
-          <!-- Mixer: three channel faders. Runs view.mixer like View ▸ Mixer and ⌘⇧M, and reads
+          <!-- Mixer: three channel faders. Runs view.mixer like View ▸ Mixer and 3, and reads
                as on while the Mixer is shown, docked or in its own window (#516). -->
           <ToggleButton x:Name="MixerToggle" Classes="tp-icon" Click="OnToggleMixerButton">
             <app:Glyph Kind="Mixer" Size="16"/>

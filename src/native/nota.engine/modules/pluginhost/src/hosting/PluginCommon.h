@@ -12,6 +12,7 @@
 
 #include <array>
 #include <vector>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -41,6 +42,28 @@ class HostedProcessBuffer {
     std::vector<int32_t> changed_;
     dsp::TransportInfo start_{};
     int32_t position_ = 0, processed_ = 0, channelCount_ = 0;
+};
+
+// The host gain of a hosted plug-in, glided over each piece so turning the knob doesn't click.
+class HostGain {
+  public:
+    // Starts at the target on the first piece after this, not with a fade.
+    void reset() noexcept { current_ = -1.0f; }
+
+    // Calls fn(frame, gain) for every frame; not at all when the gain is and stays at 0 dB and
+    // skipUnity is set.
+    template <typename Fn> void run(float targetDb, int32_t frames, bool skipUnity, Fn&& fn) noexcept {
+        const float target = targetDb == 0.0f ? 1.0f : std::pow(10.0f, targetDb * 0.05f);
+        if (current_ < 0.0f) current_ = target;
+        const float from = current_;
+        current_ = target;
+        if (frames <= 0 || (skipUnity && from == 1.0f && target == 1.0f)) return;
+        const float step = (target - from) / static_cast<float>(frames);
+        for (int32_t i = 0; i < frames; ++i) fn(i, from == target ? target : from + step * static_cast<float>(i + 1));
+    }
+
+  private:
+    float current_ = -1.0f;
 };
 
 int32_t pluginChannelPtrs(int32_t totalIn, int32_t totalOut, float* const* storagePtrs, int32_t haveChans, float* spare,

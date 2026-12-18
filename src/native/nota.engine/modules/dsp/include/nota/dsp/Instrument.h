@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -81,6 +82,13 @@ class NOTA_DSP_API Instrument {
     bool folded = false;
     int32_t presetTag = 0;
     EditorPreview editorPreview;
+
+    // Host-side output gain for a hosted plug-in instrument, in dB (0 = untouched), as Device's.
+    float pluginGainDb() const noexcept { return pluginGainDb_.load(std::memory_order_relaxed); }
+    void setPluginGainDb(float db) noexcept {
+        if (std::isfinite(db)) pluginGainDb_.store(std::clamp(db, -24.0f, 24.0f), std::memory_order_relaxed);
+    }
+    std::atomic<float> pluginGainDb_{0.0f};
 
     Instrument();
     virtual void controller(int32_t ctl, float value);

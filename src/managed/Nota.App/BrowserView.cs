@@ -174,8 +174,8 @@ public sealed partial class BrowserView : UserControl
     private const int ModularTab = 9;
     private readonly BrowserTabMemory _tabMemory = new(0, ModularTab);
     private static bool IsCustomTab(int index) => index is MapTab or HistoryTab or InspectorTab;
-    private const double RowH = 30;   // single-line index row (style guide: browser rows 30)
-    private const double GroupRowH = 30;
+    private const double RowH = 22;   // single-line index row: compact, so more fit (notadusk; style guide said 30)
+    private const double GroupRowH = 24;
 
     private readonly ListBox[] _pages;
     private readonly Border[] _tabs;
@@ -672,6 +672,7 @@ public sealed partial class BrowserView : UserControl
                 ? (Loc.T("browser.folder_unreadable"), "")
                 : (Loc.T("browser.folder_empty"), "");
         if (searching || filtering || sampleFilter) return (Loc.T("browser.no_matches"), Loc.T("browser.try_a_different_search_or"));
+        if (tab is 0 or 1 or 2 && _vm?.HasDevices(tab) == true) return (Loc.T("browser.all_tagged"), Loc.T("browser.all_tagged_tip"));
         return tab switch
         {
             0 => (Loc.T("browser.no_instruments_yet"), Loc.T("browser.notas_built_in_synths_plus")),
@@ -1639,18 +1640,31 @@ public sealed partial class BrowserView : UserControl
         var hidden = _vm.HiddenTag();
         if (hidden is not null)
             _statusChips.Children.Add(MakeChip(hidden.Title, hidden.Color,
-                _vm.FilterMode == BrowserFilter.Tag && _vm.FilterTagId == hidden.Id, () => ToggleFilter(BrowserFilter.Tag, hidden.Id)));
+                _vm.IsTagFiltered(hidden.Id), () => PickTag(hidden.Id, add: false), onAdd: () => PickTag(hidden.Id, add: true)));
         _statusChips.Children.Add(MakeChip(Loc.T("browser.not_tagged"), null,
-            _vm.FilterMode == BrowserFilter.Untagged, () => ToggleFilter(BrowserFilter.Untagged, "")));
+            _vm.FilterMode is BrowserFilter.None or BrowserFilter.Untagged, () => ToggleFilter(BrowserFilter.None)));
         _chipsPanel.Children.Add(MakeChip(Loc.T("browser.favorites"), null,
-            _vm.FilterMode == BrowserFilter.Favorites, () => ToggleFilter(BrowserFilter.Favorites, ""), small: true));
+            _vm.FilterMode == BrowserFilter.Favorites, () => ToggleFilter(BrowserFilter.Favorites), small: true));
         // Only this tab's tags: instrument tags on Instruments, effect tags on the effect tabs.
         foreach (var t in _vm.TagsOn(_active is 0 or 1 or 2 ? _active : 0))
         {
             var tag = t;
             if (tag.Id == hidden?.Id) continue;   // above the search
-            bool active = _vm.FilterMode == BrowserFilter.Tag && _vm.FilterTagId == tag.Id;
-            _chipsPanel.Children.Add(MakeChip(tag.Title, tag.Color, active, () => ToggleFilter(BrowserFilter.Tag, tag.Id), small: true));
+            var chip = MakeChip(tag.Title, tag.Color, _vm.IsTagFiltered(tag.Id), () => PickTag(tag.Id, add: false), small: true,
+                onAdd: () => PickTag(tag.Id, add: true));
+            chip.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(chip).Properties.IsRightButtonPressed) return;
+                e.Handled = true;
+                var menu = new MenuFlyout();
+                // Once the menu has gone and given the focus back.
+                menu.Items.Add(MenuKit.Item(Loc.T("common.rename"), GlyphKind.Edit, () => Avalonia.Threading.Dispatcher.UIThread.Post(
+                    () => RenameTagInPlace(chip, tag.Id, tag.Title), Avalonia.Threading.DispatcherPriority.Background)));
+                menu.Items.Add(MenuKit.Danger(Loc.T("common.delete"), GlyphKind.Close, () => DeleteTag(tag.Id, tag.Title)));
+                menu.ShowAt(chip, showAtPointer: true);
+            };
+            ToolTip.SetTip(chip, Loc.T("browser.tag_chip_tip"));
+            _chipsPanel.Children.Add(chip);
         }
         _chipsPanel.InvalidateMeasure();
     }
@@ -1801,19 +1815,74 @@ public sealed partial class BrowserView : UserControl
         if (n == 0) _statusText.Text = Loc.T("browser.couldnt_analyse_that_sample");
     }
 
-    private void ToggleFilter(BrowserFilter mode, string tagId)
+    private void ToggleFilter(BrowserFilter mode)
     {
         if (_vm is null) return;
-        bool same = _vm.FilterMode == mode && (mode != BrowserFilter.Tag || _vm.FilterTagId == tagId);
-        _vm.SetLibraryFilter(same ? BrowserFilter.None : mode, tagId);
+        _vm.SetLibraryFilter(_vm.FilterMode == mode ? BrowserFilter.None : mode);
         RebuildChips();
         RefreshCounts();
+    }
+
+    private void PickTag(string tagId, bool add)
+    {
+        if (_vm is null) return;
+        if (add) _vm.ToggleTagFilter(tagId);
+        else _vm.PickTagFilter(tagId);
+        RebuildChips();
+        RefreshCounts();
+    }
+
+    private async void DeleteTag(string tagId, string title)
+    {
+        if (_vm is null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        bool go = await new ConfirmWindow(Loc.F("browser.delete_tag_title", title),
+            Loc.F("browser.delete_tag_body", _vm.TaggedCount(tagId)),
+            Loc.T("common.delete"), Loc.T("common.cancel")).ShowDialog<bool>(owner);
+        if (!go) return;
+        _vm.DeleteTag(tagId);   // takes it off every plug-in too
+        RebuildChips();
+        RefreshCounts();
+    }
+
+    // Rename in a tag's menu: its chip becomes a text box. Return or a click elsewhere keeps the name,
+    // Esc puts the old one back.
+    private void RenameTagInPlace(ChipBorder chip, string tagId, string title)
+    {
+        if (chip.Child is TextBox) return;
+        var old = chip.Child;
+        var box = new TextBox
+        {
+            Text = title, FontSize = 10.5, MinWidth = Math.Max(90, chip.Bounds.Width - 8), MinHeight = 0, Height = 16,
+            Padding = new Thickness(2, 0), BorderThickness = new Thickness(0), Background = Brushes.Transparent,
+            VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        };
+        bool done = false;
+        void Finish(bool keep)
+        {
+            if (done) return;
+            done = true;
+            string name = (box.Text ?? "").Trim();
+            chip.Child = old;
+            if (!keep || name.Length == 0 || name == title) return;
+            if (_vm?.RenameTag(tagId, name) == true) RebuildChips();
+            else Say(Loc.F("browser.tag_name_taken", name));
+        }
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Return or Key.Escape)) return;
+            e.Handled = true;
+            Finish(e.Key == Key.Return);
+        };
+        box.LostFocus += (_, _) => Finish(true);
+        chip.Child = box;
+        // After the press has finished moving the focus.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); }, Avalonia.Threading.DispatcherPriority.Input);
     }
 
     // A filter chip (almanac § Controls): 20 tall, pill, 9px sides, one line. A dot carries
     // the category colour in place of an icon. Engaged is a brass edge and brass text on the
     // brass wash — solid brass belongs to the one primary action in a context, not a filter.
-    private ChipBorder MakeChip(string text, string? colorHex, bool active, Action onClick, bool small = false)
+    private ChipBorder MakeChip(string text, string? colorHex, bool active, Action onClick, bool small = false, Action? onAdd = null)
     {
         // small: the compact favorite / tag chips (notadusk), 18 high in 10.5, so they all fit.
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = small ? 4 : 5, VerticalAlignment = VerticalAlignment.Center };
@@ -1835,7 +1904,11 @@ public sealed partial class BrowserView : UserControl
         chip.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
-            onClick(); e.Handled = true;
+            // A chip being renamed: the press is the text box's.
+            if (chip.Child is TextBox) return;
+            e.Handled = true;
+            if (onAdd is not null && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) onAdd();
+            else onClick();
         };
         return chip;
     }

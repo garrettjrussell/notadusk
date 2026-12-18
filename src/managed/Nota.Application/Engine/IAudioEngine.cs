@@ -943,6 +943,11 @@ public interface IAudioEngine : IDisposable
     /// device without a host mix stage, or a rack chain's device, reports -1.</summary>
     void SetDevicePluginMix(int trackId, int deviceIndex, float mix) { }
     float DevicePluginMix(int trackId, int deviceIndex) => -1f;
+    /// <summary>Nota's own output gain for a hosted plug-in, in dB (-24..24, 0 = untouched), apart
+    /// from every other gain; device -1 is the track's instrument. NaN for a rack chain's device,
+    /// whose gain is set in its window.</summary>
+    void SetDevicePluginGain(int trackId, int deviceIndex, float gainDb) { }
+    float DevicePluginGain(int trackId, int deviceIndex) => float.NaN;
     /// <summary>Source tap point (Phase D): true = pre-FX pre-fader, false = post-FX post-fader.</summary>
     void SetDeviceSidechainTapPre(int trackId, int deviceIndex, bool pre);
     bool DeviceSidechainTapPre(int trackId, int deviceIndex);
@@ -1622,6 +1627,9 @@ public interface IAudioEngine : IDisposable
     bool IsAuditionCached(string key);
     /// <summary>Plays the cached audition from <paramref name="startSeconds"/>; false = not cached.</summary>
     bool PreviewAuditionAt(string key, double startSeconds);
+    /// <summary>UI thread: keeps an import's <see cref="IAudioImport.StretchForPreview"/> copy
+    /// in the preview cache under <paramref name="key"/>, to play with <see cref="PreviewAuditionAt"/>.</summary>
+    void StorePreviewStretch(IAudioImport import, string key) { }
 
     // --- xrun / dropout telemetry (M7-8) -----------------------------------
     int XrunCount { get; }
