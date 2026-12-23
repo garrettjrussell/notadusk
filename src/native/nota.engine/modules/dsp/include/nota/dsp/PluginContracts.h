@@ -56,6 +56,10 @@ struct PluginFormatDescriptor {
     return {PluginFormatKind::Vst3, "VST3", "VST3", false, true, true};
 }
 
+[[nodiscard]] inline PluginFormatDescriptor clapFormatDescriptor() {
+    return {PluginFormatKind::Clap, "CLAP", "CLAP", false, true, true};
+}
+
 [[nodiscard]] inline PluginFormatDescriptor audioUnitFormatDescriptor() {
     return {PluginFormatKind::AudioUnit, "AudioUnit", "Audio Unit", false, true, false};
 }

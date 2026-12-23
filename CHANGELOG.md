@@ -23,6 +23,7 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 ## [Unreleased]
 
 ### Added
+- **CLAP plug-ins** load in Nota: they're found in the usual CLAP folders, play, keep their settings with the song, and open their own windows. A new CLAP page under Preferences → Plug-ins lists the folders.
 - **Sync** in the Browser's preview strip plays loops at the song's tempo, pitch kept, and follows a tempo change while one plays. One-shots play as they are.
 - A **Gain** knob (-24 to +24 dB) on every hosted plug-in, instruments included: on its card and in its window's title bar. It comes after the plug-in and its Mix, apart from every other gain, and saves with the project.
 - Right-click a tag in the Browser to rename it in place or delete it, and Ctrl/Cmd-click tags to show the plug-ins of several at once.
@@ -36,6 +37,9 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 - An eye in the Piano Roll clip strip shows or hides each track's ghost notes and velocity markers.
 
 ### Changed
+- PG-8X (and other old plug-ins with the same 64-bit bug) no longer crashes Nota when you click a value or name to type in it.
+- VST2 and CLAP plug-in windows fit their panels at Windows display scaling above 100%; they were larger than the panel, with black space to the right and below.
+- VST2 plug-ins installed in the VST3 folder (Common Files\VST3), such as PG-8X and Diva, are now found. The scan skips the inside of VST3 and CLAP bundles.
 - New songs start empty, with no tracks or returns, on File → New and at launch.
 - Browser rows are shorter and their names a size smaller, so more fit on screen.
 - The mouse wheel in the Piano Roll follows the Arrangement's rules everywhere in the editor: the wheel scrolls up and down, Ctrl/Cmd zooms the rows, Ctrl/Cmd+Shift zooms time at the pointer and Shift scrolls sideways. Changing a note's velocity with the wheel moves from Shift to Alt.

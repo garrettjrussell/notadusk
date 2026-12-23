@@ -16,6 +16,7 @@ namespace nota::pluginhost {
 namespace detail {
 void registerJuceHostBackends(PluginHostBackendRegistry& registry);
 void registerVst2HostBackend(PluginHostBackendRegistry& registry);
+void registerClapHostBackend(PluginHostBackendRegistry& registry);
 } // namespace detail
 
 IHostedPluginListener::~IHostedPluginListener() = default;
@@ -97,6 +98,7 @@ void registerBuiltinHostBackends() {
         auto& reg = PluginHostBackendRegistry::instance();
         detail::registerJuceHostBackends(reg);
         detail::registerVst2HostBackend(reg);
+        detail::registerClapHostBackend(reg); // notadusk
     });
 }
 

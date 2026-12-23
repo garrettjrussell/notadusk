@@ -107,3 +107,14 @@ CPMAddPackage(
     URL_HASH "SHA256=3a665e2899bc19eda90b72b062dcdb419c83784cc9d339a18400fd93881b0ced"
     DOWNLOAD_ONLY YES
 )
+
+# free-audio CLAP SDK 1.2.11 (commit e0657772aac32bb40ab383d9bc2e342ee77aab6a, MIT,
+# LICENSES/third-party.md). Header-only (include/clap); consumed privately by
+# modules/pluginscanner/src/backends/clap and modules/pluginhost/src/backends/clap (notadusk).
+CPMAddPackage(
+    NAME clap
+    VERSION 1.2.11
+    URL "https://github.com/free-audio/clap/archive/e0657772aac32bb40ab383d9bc2e342ee77aab6a.tar.gz"
+    URL_HASH "SHA256=7e054f79b865752e217165485aa00adfed2b075bb8ec99bac82596d19cf46a3b"
+    DOWNLOAD_ONLY YES
+)

@@ -5,6 +5,7 @@
 
 #include "backends/vst2/Vst2AbiCompat.h"
 #include "backends/vst2/Vst2StateCodec.h"
+#include "backends/vst2/Vst2WindowDataFix.h"
 #include "nota/core/DynamicModule.h"
 #include "nota/core/Utf8Path.h"
 #include "nota/dsp/PluginContracts.h"
@@ -123,6 +124,8 @@ class Vst2PluginInstance final : public IHostedPluginInstance {
             if (error != nullptr) *error = "invalid VST2 entry point";
             return false;
         }
+
+        fixTruncatedWindowData(sym);
 
         uniqueId_ = plugin.uniqueId;
         {

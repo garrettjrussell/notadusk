@@ -12,6 +12,7 @@
 #include "nota/core/EditorKeys.h"
 #include "nota/pluginhost/IHostedPluginInstance.h"
 
+#include <cmath>
 #include <cstddef>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -68,8 +69,9 @@ class NativeEditorContainer final : public juce::Component, private juce::Timer 
         int32_t w = 640;
         int32_t h = 400;
         if (instance_.preferredEditorSize(w, h) && w > 0 && h > 0) {
-            preferredW_ = std::clamp(static_cast<int>(w), 64, 4096);
-            preferredH_ = std::clamp(static_cast<int>(h), 64, 4096);
+            const double scale = screenScale();
+            preferredW_ = std::clamp(static_cast<int>(std::lround(w / scale)), 64, 4096);
+            preferredH_ = std::clamp(static_cast<int>(std::lround(h / scale)), 64, 4096);
         }
         setOpaque(true);
         setSize(preferredW_, preferredH_);
@@ -137,11 +139,24 @@ class NativeEditorContainer final : public juce::Component, private juce::Timer 
 #endif
     }
 
+    /// Screen pixels per component unit (notadusk). A VST2 or CLAP editor on Windows gives its size
+    /// in screen pixels, but JUCE sizes components in scaled units, so at 150% display scaling the
+    /// window came out half as big again as the editor, the rest black. 1 elsewhere.
+    double screenScale() const {
+#if defined(_WIN32)
+        if (auto* peer = getPeer()) return std::max(1.0, peer->getPlatformScaleFactor());
+        if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            return std::max(1.0, display->scale);
+#endif
+        return 1.0;
+    }
+
     void applyEditorSize(int32_t rawW, int32_t rawH) {
         if (recursiveResize_) return;
         const juce::ScopedValueSetter<bool> guard(recursiveResize_, true);
-        const int w = std::clamp(static_cast<int>(rawW), 64, 4096);
-        const int h = std::clamp(static_cast<int>(rawH), 64, 4096);
+        const double scale = screenScale();
+        const int w = std::clamp(static_cast<int>(std::lround(rawW / scale)), 64, 4096);
+        const int h = std::clamp(static_cast<int>(std::lround(rawH / scale)), 64, 4096);
         if (getWidth() != w || getHeight() != h) setSize(w, h);
         embedded_.setBounds(0, 0, w, h);
         if (auto* top = findParentComponentOfClass<juce::DocumentWindow>()) {

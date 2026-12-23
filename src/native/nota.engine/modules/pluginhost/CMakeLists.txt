@@ -65,6 +65,7 @@ add_library(nota_pluginhost_vst2 STATIC
     src/backends/vst2/Vst2HostBackend.cpp
     src/backends/vst2/Vst2PluginInstance.cpp
     src/backends/vst2/Vst2StateCodec.cpp
+    src/backends/vst2/Vst2WindowDataFix.cpp
 )
 nota_apply_common_target_settings(nota_pluginhost_vst2)
 nota_enable_strict_cxx(nota_pluginhost_vst2)
@@ -78,6 +79,29 @@ target_include_directories(nota_pluginhost_vst2 SYSTEM PRIVATE
     "${vst2sdk_SOURCE_DIR}/include"
 )
 target_link_libraries(nota_pluginhost_vst2
+    PRIVATE
+        nota::core
+        nota::dsp
+)
+
+# Private JUCE-free CLAP backend over the free-audio CLAP headers (notadusk).
+add_library(nota_pluginhost_clap STATIC
+    src/backends/clap/ClapHostBackend.cpp
+    src/backends/clap/ClapModule.cpp
+    src/backends/clap/ClapPluginInstance.cpp
+)
+nota_apply_common_target_settings(nota_pluginhost_clap)
+nota_enable_strict_cxx(nota_pluginhost_clap)
+set_target_properties(nota_pluginhost_clap PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(nota_pluginhost_clap
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_include_directories(nota_pluginhost_clap SYSTEM PRIVATE
+    "${clap_SOURCE_DIR}/include"
+)
+target_link_libraries(nota_pluginhost_clap
     PRIVATE
         nota::core
         nota::dsp
@@ -142,6 +166,7 @@ target_link_libraries(nota_pluginhost
         nota::core
         nota_pluginhost_juce
         nota_pluginhost_vst2
+        nota_pluginhost_clap
 )
 if(WIN32)
     target_link_libraries(nota_pluginhost PRIVATE comctl32) # SetWindowSubclass (PluginGuard_win.cpp)

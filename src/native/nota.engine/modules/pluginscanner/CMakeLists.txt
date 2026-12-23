@@ -83,6 +83,27 @@ if(WIN32)
     target_link_libraries(nota_pluginscanner_vst2 PRIVATE advapi32)
 endif()
 
+# Private JUCE-free CLAP scan backend over the free-audio CLAP headers (notadusk).
+add_library(nota_pluginscanner_clap STATIC
+    src/backends/clap/ClapScanBackend.cpp
+)
+nota_apply_common_target_settings(nota_pluginscanner_clap)
+nota_enable_strict_cxx(nota_pluginscanner_clap)
+set_target_properties(nota_pluginscanner_clap PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(nota_pluginscanner_clap
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_include_directories(nota_pluginscanner_clap SYSTEM PRIVATE
+    "${clap_SOURCE_DIR}/include"
+)
+target_link_libraries(nota_pluginscanner_clap
+    PRIVATE
+        nota::core
+        nota::dsp
+)
+
 set(NOTA_PLUGINSCANNER_SOURCES
     src/xml/SimpleXml.cpp
     src/PluginFormatRegistry.cpp
@@ -108,6 +129,7 @@ target_link_libraries(nota_pluginscanner
         nota::core
         nota_pluginscanner_juce
         nota_pluginscanner_vst2
+        nota_pluginscanner_clap
 )
 if(APPLE)
     target_link_libraries(nota_pluginscanner PRIVATE "-framework CoreAudioKit")

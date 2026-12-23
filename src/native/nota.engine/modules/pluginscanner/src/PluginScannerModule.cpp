@@ -4,6 +4,7 @@
 #include "nota/pluginscanner/PluginScannerModule.h"
 
 #include "backends/juce/JucePluginFormatBackend.h"
+#include "backends/clap/ClapScanBackend.h"
 #include "backends/vst2/Vst2ScanBackend.h"
 #include "nota/dsp/PluginContracts.h"
 #include "nota/core/ConfigFile.h"
@@ -50,6 +51,7 @@ void registerBuiltinFormatBackends() {
     std::call_once(once, [] {
         detail::registerJuceFormatBackends(PluginFormatRegistry::instance());
         detail::registerVst2FormatBackend(PluginFormatRegistry::instance());
+        detail::registerClapFormatBackend(PluginFormatRegistry::instance()); // notadusk
     });
 }
 

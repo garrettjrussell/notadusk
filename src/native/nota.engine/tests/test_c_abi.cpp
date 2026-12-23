@@ -256,7 +256,7 @@ void testPluginFormatsAndPerFormatScanPaths() {
         nota_pluginhost_add_scan_path_for("VST2", extraVst2.c_str()) == NOTA_OK, "add_scan_path_for adds VST2 folder");
     expect(nota_pluginhost_scan_path_count_for("VST2") == vst2Before + 1, "VST2 scan path count incremented");
     expect(nota_pluginhost_scan_path_count_for("VST3") == vst3Before, "VST3 scan path count isolated from VST2");
-    expect(nota_pluginhost_add_scan_path_for("CLAP", extraVst2.c_str()) == NOTA_ERR_INVALID_ARG,
+    expect(nota_pluginhost_add_scan_path_for("LV2", extraVst2.c_str()) == NOTA_ERR_INVALID_ARG,
         "unregistered format returns INVALID_ARG");
 
     std::filesystem::remove_all(tmp);

@@ -98,6 +98,11 @@ std::string lowerAscii(std::string_view s) {
     return out;
 }
 
+bool isOtherFormatBundle(const std::filesystem::path& p) {
+    const std::string ext = lowerAscii(core::pathToUtf8(p.extension()));
+    return ext == ".vst3" || ext == ".clap" || ext == ".component" || ext == ".aaxplugin" || ext == ".lv2";
+}
+
 bool hasVst2Extension(const std::filesystem::path& p) {
     const std::string ext = lowerAscii(core::pathToUtf8(p.extension()));
 #if defined(__APPLE__)
@@ -252,6 +257,8 @@ class Vst2ScanBackend final : public IPluginFormatBackend {
         }
         if (const std::string cpf = envVarUtf8(L"CommonProgramFiles"); !cpf.empty()) {
             appendUnique(out, core::pathToUtf8(core::utf8ToPath(cpf) / "VST2"));
+            // notadusk: many installers drop VST2 .dll files into the VST3 folder (PG-8X, Diva, …).
+            appendUnique(out, core::pathToUtf8(core::utf8ToPath(cpf) / "VST3"));
         }
 #else
         if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
@@ -296,6 +303,11 @@ class Vst2ScanBackend final : public IPluginFormatBackend {
                     continue;
                 }
                 const auto& entryPath = it->path();
+                // Another format's bundle (a .vst3, .clap, …) holds its own helper DLLs, not VST2s.
+                if (isOtherFormatBundle(entryPath)) {
+                    it.disable_recursion_pending();
+                    continue;
+                }
                 if (!hasVst2Extension(entryPath)) continue;
                 const bool isDir = it->is_directory(ec);
                 const bool isFile = !isDir && it->is_regular_file(ec);
